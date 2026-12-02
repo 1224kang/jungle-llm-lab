@@ -29,7 +29,11 @@ def get_pair_counts(ids: list[int]) -> dict[tuple[int, int], int]:
 
     힌트: zip(ids, ids[1:])를 쓰면 인접 쌍을 순회할 수 있습니다.
     """
-    raise NotImplementedError("get_pair_counts를 구현하세요.")
+
+    counts={}
+    for pair in zip(ids,ids[1:]):
+        counts[pair]=counts.get(pair,0)+1
+    return counts
 
 
 def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
@@ -45,7 +49,21 @@ def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
     - 왼쪽부터 훑으면서 매칭되면 두 칸을 건너뜁니다. 겹쳐서 치환하면 안 됩니다.
     - 입력 리스트를 제자리에서 수정하지 말고 새 리스트를 반환하세요.
     """
-    raise NotImplementedError("merge_pair를 구현하세요.")
+    ids_copy=[]
+    i=0
+
+    while i<len(ids):
+        if(i==len(ids)-1):
+            ids_copy.append(ids[i])
+            return ids_copy
+
+        if((ids[i]==pair[0]) and (ids[i+1]==pair[1])):
+            ids_copy.append(new_id)
+            i+=2
+        else:
+            ids_copy.append(ids[i])
+            i+=1
+    return ids_copy
 
 
 class BPETokenizer:
@@ -56,14 +74,15 @@ class BPETokenizer:
         self.merges: list[tuple[int, int]] = []
         self._init_special_tokens()
 
+    # 기본 바이트 토큰을 어휘사전에 등록 
     def _init_special_tokens(self):
         self.id_to_token, self.token_to_id, self.merges = {}, {}, []
         for tok, idx in SPECIAL_IDS.items():
-            b = tok.encode("utf-8")
+            b = tok.encode("utf-8") # 특수 토큰도 일반 토큰과 같은 bytes형태로 저장하기 위해 
             self.id_to_token[idx] = b
             self.token_to_id[b] = idx
         for v in range(NUM_BYTES):
-            idx = BYTE_OFFSET + v
+            idx = BYTE_OFFSET + v #특수 토큰 제외하고 기본 바이트 토큰 ID 배정 
             b = bytes([v])
             self.id_to_token[idx] = b
             self.token_to_id[b] = idx
@@ -93,10 +112,25 @@ class BPETokenizer:
         encode는 merges를 학습 순서대로 다시 적용하며, k번째 merge의 ID를 260 + k로 계산합니다.
         따라서 merges의 순서와 새 ID 규칙이 어긋나면 encode 결과가 달라집니다.
         """
-        self._init_special_tokens()
+        self._init_special_tokens() 
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
         while len(self.id_to_token) < self.vocab_size:
-            raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
+            counts=get_pair_counts(ids)
+            if not counts: break
+
+            pair=max(counts,key=lambda p: (counts[p], -p[0], -p[1]))
+
+            if counts[pair]<2:
+                return self
+
+            new_id=len(self.id_to_token)
+
+            new_pair=self.id_to_token[pair[0]] + self.id_to_token[pair[1]]
+            self.id_to_token[new_id]=new_pair
+            self.token_to_id[new_pair]=new_id
+            self.merges.append(pair)
+
+            ids = merge_pair(ids,pair,new_id)
         return self
 
     def save(self, path):
@@ -118,7 +152,7 @@ class BPETokenizer:
         ids = [b + BYTE_OFFSET for b in text.encode("utf-8")]
         for rank, pair in enumerate(self.merges):
             ids = merge_pair(ids, pair, BYTE_OFFSET + NUM_BYTES + rank)
-        if add_bos_eos:
+        if add_bos_eos:  # 시퀀스의 시작/끝을 표시하는 특수 토큰을 붙일지 정하는 옵션 
             ids = [self.get_bos_id()] + ids + [self.get_eos_id()]
         return ids
 
