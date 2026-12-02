@@ -135,10 +135,22 @@ class BPETokenizer:
 
         #그러면 이제 여기서 실제로 사전에 넣기
         while len(self.id_to_token) < self.vocab_size:
-            counts = get_pair_counts(ids) #인접한 pair를 세는거임
-            pair = merge_pair(counts); #이거는 인접한 pair를 새 ID로 바꾸는거임
-            if pair == None: #새로운 ID 로 쓸께 없다.
-                return
+            counts=get_pair_counts(ids)
+            if not counts: break
+
+            pair=max(counts,key=lambda p: (counts[p], -p[0], -p[1]))
+
+            if counts[pair]<2:
+                return self
+
+            new_id=len(self.id_to_token)
+
+            new_pair=self.id_to_token[pair[0]] + self.id_to_token[pair[1]]
+            self.id_to_token[new_id]=new_pair
+            self.token_to_id[new_pair]=new_id
+            self.merges.append(pair)
+
+            ids = merge_pair(ids,pair,new_id)
             raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
         return self
 
