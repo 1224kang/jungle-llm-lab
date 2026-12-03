@@ -178,15 +178,72 @@
 
 ### 오늘 직접 구현한 것
 
+- `src/dataset.py` `GPTDatasetV1.__init__` 슬라이딩 윈도 루프 → `pytest tests/test_dataset.py` 6 passed, `selfcheck.py --day 3` 통과
+  - `range(0, len(token_ids) - max_length, stride)`로 시작 위치 `i`를 stride 간격으로 이동
+  - input = `token_ids[i : i+max_length]`, target = `token_ids[i+1 : i+max_length+1]` (한 칸 뒤로 민 것)
+  - 각 조각을 `torch.tensor`로 바꿔 `self.input_ids`, `self.target_ids`에 추가
+- 교재 2.6 실습 코드를 `pratice.py`에서 따라 작성 (`GPTDatasetV1`, `create_dataloader_v1`, tiktoken GPT-2 토크나이저)
+
+### 오늘 공부한 개념 (교재 2.6~2.8)
+
+**슬라이딩 윈도**
+- 긴 token 목록 전체를 한 번에 넣을 수 없으므로 `max_length` 길이 창으로 잘라 샘플을 만듦
+- 창을 `stride`만큼 옆으로 옮기며 반복. `stride < max_length`면 창끼리 겹침
+- 창 하나에서 input x와 target y를 만들며, y는 x를 한 칸 민 것 → `y[i] = x[i+1]`
+- x의 앞부분 `x[0..i]`을 보고 `y[i]`(= 다음 token)를 맞히는 문제가 창 하나에 `max_length`개 들어 있음 (그림 2-12는 이 예측 문제들을 보여 주는 것이지 창이 커지는 것이 아님)
+
+**DataLoader 옵션**
+- `batch_size`: 샘플 몇 개를 묶어 한 번에 넣을지
+- `shuffle`: 매 epoch 순서를 섞어 데이터 순서에 따라 가중치가 한쪽으로 쏠리지 않게 함
+- `drop_last`: batch_size를 못 채운 마지막 자투리 batch를 버림. 샘플 수가 적은 batch에서 기울기가 튀는 것을 막음
+
+**PyTorch 텐서**
+- 숫자를 여러 차원으로 담는 상자. numpy 배열과 거의 같고 GPU 계산과 자동 미분(autograd)이 추가됨
+- `.shape`으로 각 차원의 크기 확인. 에러는 대부분 shape 불일치라 `print(x.shape)`이 주요 디버깅 도구
+
+**token 임베딩**
+- token ID는 번호일 뿐이라 의미가 없음 → token 하나를 숫자 C개(임베딩 벡터)로 바꿈
+- `nn.Embedding(vocab_size, C)` = `vocab_size`줄 × C칸 표. ID번째 줄을 꺼내는 것 (one-hot @ W와 같음)
+- 표의 숫자는 처음엔 랜덤, 학습으로 업데이트되는 가중치
+- "크기가 3인 임베딩" = token 하나를 숫자 3개로 표현 (교재 예제는 `Embedding(6, 3)`, GPT-2는 768)
+- token ID 묶음(`[40, 588, 290]`, token마다 숫자 1개)과 임베딩 벡터(token마다 숫자 C개)는 다른 것
+
+**위치 임베딩**
+- 셀프 어텐션은 벡터 내용끼리 곱해서 관련도를 계산하므로 순서를 모름
+  - `"dog bites man"`과 `"man bites dog"`에서 dog와 man의 관련도가 똑같이 나옴 → 두 입력을 구분 못 함
+- 자리 번호(0, 1, 2, ...)마다 벡터 하나를 갖는 표 `nn.Embedding(context_length, C)`
+- 위치 벡터는 어떤 token이 오든 자리 번호로만 정해짐
+- token 임베딩에 더해서 어텐션에 들어가기 전, 입력 단계에서 넣음
+- 어텐션 안의 softmax(관련도 비율)와 모델 끝의 softmax(다음 token 확률)는 다른 것
+
 ### 오늘 확인한 shape와 수식
 
+- 슬라이딩 윈도 예: `token_ids = [10, 11, 12, 13, 14]`, `max_length = 3`, `stride = 1`
+  ```
+  i=0: input [10, 11, 12]  target [11, 12, 13]
+  i=1: input [11, 12, 13]  target [12, 13, 14]
+  ```
+  - 창 하나에 token `max_length + 1`개가 필요 → 마지막 시작 위치는 `len - max_length - 1`
+  - 그래서 `range`의 끝을 `len(token_ids) - max_length`로 둠 (끝은 포함되지 않음). 샘플 수 = 2
+- shape 흐름
+  ```
+  x                       (B, T)         token ID
+  token_embedding(x)      (B, T, C)
+  pos_embedding(arange(T)) (T, C)
+  합                      (B, T, C)      B 방향은 broadcast로 자동 복사
+  ```
 
 ### 막힌 지점과 해결 과정
 
-- 증상:
-- 내가 세운 가설: 
-- 시도 1: 
-- 시도 2: 
+구현은 막힘 없이 통과했고, 개념에서 헷갈린 부분을 기록함.
+
+- 증상: 그림 2-12를 보고 슬라이딩 윈도는 창 크기가 점점 커지는 것이라고 이해함
+  - 내가 세운 가설: 창이 한 token씩 늘어나며 다음 token을 맞히는 방식
+  - 확인: 그림은 창 하나 안에 들어 있는 예측 문제들(앞 1개 → 다음, 앞 2개 → 다음, ...)을 펼친 것. 창 자체는 `max_length`로 고정되고 `stride`만큼 옮겨 감
+- 증상: 임베딩 벡터를 token ID 묶음이라고 이해함
+  - 확인: ID 묶음 `(T,)`는 token마다 숫자 1개, 임베딩은 token마다 숫자 C개 `(T, C)`. ID로 표의 줄을 꺼낸 결과가 임베딩 벡터
+- 증상: 위치 임베딩은 "dog bites man"과 "man bites dog" 중 정답을 고르기 위해 디코딩 때 정하는 것이라고 이해함
+  - 확인: 정답 선택이 아니라 들어온 두 입력을 구분하기 위한 것. 입력 단계에서 자리 번호로 표의 줄을 꺼내 더함
 
 
 ## Day 4 - 2026-12-04
@@ -274,6 +331,8 @@
 | 교재 2.1~2.5 | 토큰화, vocabulary, 특수 token, BPE 원리 | `pratice.py`에서 교재 코드 실행 결과(4690, 1130, token ID 목록)와 비교 |
 | AI (Claude) | token·벡터·토크나이저·특수 token·BPE 개념 설명, `zip(ids, ids[1:])` 설명, 교재 실습 코드 오타 수정 | 교재 출력과 실행 결과 비교 |
 | AI (Claude) | `train`의 `NameError`, 빈 `counts` 처리, `return`과 `break` 차이 지적 (구현 코드는 직접 작성) | `pytest tests/test_bpe.py` 17 passed, `train("a")`·`train("")` 직접 실행 |
+| 교재 2.6~2.8 | 슬라이딩 윈도, DataLoader, token·위치 임베딩 | `pratice.py`에서 교재 DataLoader 출력과 비교 |
+| AI (Claude) | 슬라이딩 윈도·x/y 한 칸 차이, 텐서, 임베딩, 위치 임베딩 개념 설명 (구현 코드는 직접 작성) | `pytest tests/test_dataset.py` 6 passed, `selfcheck.py --day 3` 통과 |
 
 ### 코드 없이 답할 질문 3개
 
