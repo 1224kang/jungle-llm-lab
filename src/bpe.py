@@ -130,28 +130,28 @@ class BPETokenizer:
         260 (새로 만듦) | b"a" + b"b" = b"ab"
         '''
         #ids 에서 그 pair 을 새 ID 로 병합한다 이게 V2 로 하는느낌? 도서관 늘리는 느낌일려나?
-        self._init_special_tokens()
+        self._init_special_tokens() #이건 그냥 초기화 시키는건데 260 으로 시작하는거 처음에는 4+256
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")] #이게 단어를 토큰화 시킨건가?
 
         #그러면 이제 여기서 실제로 사전에 넣기
-        while len(self.id_to_token) < self.vocab_size:
-            counts=get_pair_counts(ids)
-            if not counts: break
+        while len(self.id_to_token) < self.vocab_size: #이건 사전의 크기가 vocab_size보다 작을때까지 반복하는거임
+            counts=get_pair_counts(ids) #이건 인접한 pair의 빈도를 세는거임
+            if not counts: break #없으면 종료
 
-            pair=max(counts,key=lambda p: (counts[p], -p[0], -p[1]))
+            pair=max(counts,key=lambda p: (counts[p], -p[0], -p[1])) #가장 큰 쌍을 고른다. 빈도가 같으면 ID가 작은 pair를 고른다.
 
-            if counts[pair]<2:
+            if counts[pair]<2: #만약 가장 큰 쌍인게 2 미만이면 그냥 종료 시켜
                 return self
 
-            new_id=len(self.id_to_token)
+            new_id=len(self.id_to_token) #사전에 넣을 새로운 ID 번호
 
-            new_pair=self.id_to_token[pair[0]] + self.id_to_token[pair[1]]
-            self.id_to_token[new_id]=new_pair
-            self.token_to_id[new_pair]=new_id
-            self.merges.append(pair)
+            new_pair=self.id_to_token[pair[0]] + self.id_to_token[pair[1]] #새로운 pair 의 바이트는 두 토큰의 바이트를 이어 붙인 값임
+            self.id_to_token[new_id]=new_pair #사전에 번호를 넣고 바이트를 넣음
+            self.token_to_id[new_pair]=new_id #바이트를 넣고 번호를 넣음
+            self.merges.append(pair) #합친 순서 기록
 
-            ids = merge_pair(ids,pair,new_id)
-            raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
+            ids = merge_pair(ids,pair,new_id) #문자열에서 그 pair를 새 ID로 병합함
+            # raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
         return self
 
     def save(self, path):
