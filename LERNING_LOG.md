@@ -90,15 +90,88 @@
 
 ### 오늘 직접 구현한 것
 
+- `src/bpe.py` TODO 3개 구현 → `pytest tests/test_bpe.py` 17 passed, `selfcheck.py --day 2` 통과
+  - `get_pair_counts`: `zip(ids, ids[1:])`로 인접 쌍을 꺼내 dict에 빈도를 셈
+  - `merge_pair`: 인덱스 `i`를 직접 움직이는 `while`로 왼쪽부터 훑음. 쌍과 일치하면 `new_id`를 넣고 두 칸, 아니면 원래 값을 넣고 한 칸 이동. 새 리스트를 반환해 입력은 수정하지 않음
+  - `train` 병합 루프: 쌍 세기 → 비었으면 중단 → 최다 쌍 선택 → 빈도 2 미만이면 중단 → 새 token 등록(`id_to_token`, `token_to_id`, `merges` 세 곳) → `ids` 병합
+- 교재 2.2~2.4 실습 코드를 `pratice.py`에서 따라 작성
+  - 정규표현식 토큰화(the-verdict.txt → 4690 token, vocabulary 1130개)
+  - `SimpleTokenizerV1`(encode/decode), `SimpleTokenizerV2`(`<|unk|>`, `<|endoftext|>` 처리)
+
+### 오늘 공부한 개념 (교재 2.1~2.5)
+
+**token / token ID / vocabulary / 토크나이저**
+- token: 텍스트를 자른 조각 하나 (`"I am good"` → `["I", "am", "good"]`)
+- token ID: 각 token에 붙인 정수 번호. 번호 자체에는 의미가 없음
+- vocabulary: token과 ID의 대응표. 전체 token에서 중복 제거 → 정렬 → 0부터 번호. 같은 token은 항상 같은 ID
+- 토크나이저: 자르는 규칙 + vocabulary + encode(글 → ID) + decode(ID → 글)를 묶은 도구
+
+**왜 벡터(임베딩)가 필요한가**
+- ID는 번호표일 뿐이라 비교나 계산에 의미가 없음 (5와 6이 가깝다고 비슷한 단어가 아님)
+- 벡터 = 숫자 여러 개의 목록. 비슷하게 쓰이는 단어끼리 비슷한 숫자를 갖도록 학습됨
+- 임베딩 층 = ID번째 줄을 꺼내는 큰 표. 표 안의 숫자가 학습되는 W (Day 3)
+
+**특수 token**
+- 실제 글이 아니라 모델에게 신호를 주려고 만든 token
+- `<|unk|>`: vocabulary에 없는 단어 대체. 에러는 피하지만 원래 단어 정보는 사라짐
+- `<|endoftext|>`: 서로 다른 문서의 경계 표시
+- BOS(시작), EOS(끝, 생성 중단 신호), PAD(batch 길이 맞추기)
+- 과제: `0:<pad>`, `1:<unk>`, `2:<bos>`, `3:<eos>`, `4~259: byte 0~255`, `260~: merge token`
+
+**BPE (Byte Pair Encoding)**
+- 가장 자주 붙어 나오는 두 조각을 하나로 합치는 일을 반복해 token을 만듦
+- 단어 단위(모르는 단어 → `<unk>`)와 글자 단위(문장이 너무 길어짐)의 중간
+- 학습하는 것 = 어떤 쌍을 어떤 순서로 합쳤는지의 목록(`merges`). encode도 그 순서대로 적용
+- 처음 보는 단어도 작은 조각, 최악의 경우 byte까지 쪼개므로 `<unk>`가 필요 없음
+- 과제는 글자가 아닌 UTF-8 byte에서 시작 → 한글·영어·기호 모두 처리 가능
+- 단점
+  - 학습 데이터에 적은 언어(한국어 등)는 잘 안 합쳐져 token 수가 많아짐 → 비용 증가, 볼 수 있는 문장 길이 감소
+  - 의미가 아니라 빈도로 자르므로 사람이 기대하는 경계와 다를 수 있음
+  - 글자 세기, 자릿수 계산 같은 글자 단위 작업에 약함
+  - 합칠 때마다 쌍을 다시 세므로 학습이 느림 (Basic 규모 약 9분)
+  - vocabulary 크기를 사람이 정해야 함 (작으면 문장이 길고, 크면 임베딩·출력층이 커짐)
+
+**RAG와 미세 튜닝 (읽다가 생긴 질문)**
+- Claude, Gemini 자체는 모델(LLM)이고, RAG는 모델을 쓰는 방식
+- RAG: 관련 자료를 검색해 입력 x에 붙여서 답을 생성. W는 그대로 (오픈북 시험)
+  - 쓰는 경우: 학습 이후의 최신 정보, 내부 문서처럼 학습에 없던 정보, 근거가 필요한 정확한 정보
+  - 항상 검색하도록 시스템이 짜 두기도 하고, 모델이 도구로 필요할 때 검색하기도 함
+- 미세 튜닝: 학습된 모델을 특정 목적에 맞게 더 학습시켜 W 자체를 바꿈
+
 ### 오늘 확인한 shape와 수식
 
+- `get_pair_counts([1, 2, 1, 2, 3])` → `{(1, 2): 2, (2, 1): 1, (2, 3): 1}`
+  - `zip([1,2,1,2,3], [2,1,2,3])` → `(1,2) (2,1) (1,2) (2,3)`. 짧은 쪽에 맞춰 끝나서 범위 초과가 없음
+- `merge_pair([5, 5, 5], (5, 5), 99)` → `[99, 5]` (겹쳐서 치환하지 않음)
+- `"aaabdaaabac"` 손계산 (a=101, b=102, c=103, d=104)
+  ```
+  1) (a, a) 4회                    -> 260 = "aa"
+  2) (260, a)와 (a, b) 2회 동률     -> ID가 작은 (a, b) -> 261 = "ab"
+  3) (260, 261) 2회                 -> 262 = "aaab"
+  4) 남은 pair 모두 1회             -> 중단
+  encode("aaabdaaabac") = [262, 104, 262, 101, 103]
+  ```
+- 동률 처리 `max(counts, key=lambda p: (counts[p], -p[0], -p[1]))`
+  - 빼기가 아니라 튜플을 앞에서부터 비교
+  - `max`는 큰 값을 고르는데 작은 ID를 원하므로, ID에 마이너스를 붙여 순서를 뒤집음
+  - 예: `(2,3):5 → (5,-2,-3)`, `(1,5):5 → (5,-1,-5)`, `(1,2):5 → (5,-1,-2)` → `(1, 2)` 선택
+- UTF-8: `"한".encode("utf-8")` = `b'\xed\x95\x9c'` (byte 3개) → token ID는 byte 값 + 4
 
 ### 막힌 지점과 해결 과정
 
-- 증상:
-- 내가 세운 가설: 
-- 시도 1: 
-- 시도 2: 
+- 증상: `BPETokenizer(vocab_size=300).train("a")`에서 `ValueError: max() iterable argument is empty`
+- 내가 세운 가설: 쌍이 없어도 아래의 "빈도 2 미만이면 중단"에서 걸러질 것
+  - 확인해 보니 `max({})`가 먼저 실행되어 에러가 나므로 그 검사까지 가지 못함
+  - 쌍이 없음(`"a"` → `{}`): `max` 전에 막아야 함
+  - 쌍이 모두 1회(`"ab"` → `{(101,102): 1}`): `< 2` 검사가 막음
+- 시도 1: `max` 전에 `if not counts: return` 추가 → 함수가 `None`을 반환해 `train(...)` 결과를 이어서 쓸 수 없음
+- 시도 2: `if not counts: break`로 변경 → while만 빠져나가고 `return self` 실행. `train("a")`, `train("")` 모두 260 token으로 정상, 테스트 17 passed
+
+### 테스트 설계에서 배운 점
+
+- 왕복 테스트 `decode(encode(x)) == x`는 "글이 깨지지 않는가"만 확인
+- encode가 merge를 적용하지 않는 버그가 있어도 byte token끼리 decode하면 원문이 복원되어 통과함
+- "제대로 합쳤는가"는 `encode("abab", add_bos_eos=True) == [2, 260, 260, 3]`처럼 token ID를 직접 비교해야 잡힘
 
 
 ## Day 3 - 2026-12-03
@@ -198,6 +271,9 @@
 | 교재 1장 | LLM 개념, 사전 학습·미세 튜닝, 트랜스포머, GPT 구조 | Day 1은 구현 없음. selfcheck Day 1 질문으로 확인 |
 | AI (Claude) | 셀프 어텐션, 트랜스포머, 제로샷·퓨샷, 셀프 레이블링, 창발적 행동, 파인튜닝·프롬프트, 베이스·파운데이션 모델 개념 설명 | attention 점수·softmax를 작은 벡터로 손계산. Day 4~5 구현 때 테스트로 검증 예정 |
 | AI (Claude) | 환경 설정(Python 3.12, venv), torch DLL 오류 원인 확인 | 패키지 import, `selfcheck.py --day 1` 실행으로 확인 |
+| 교재 2.1~2.5 | 토큰화, vocabulary, 특수 token, BPE 원리 | `pratice.py`에서 교재 코드 실행 결과(4690, 1130, token ID 목록)와 비교 |
+| AI (Claude) | token·벡터·토크나이저·특수 token·BPE 개념 설명, `zip(ids, ids[1:])` 설명, 교재 실습 코드 오타 수정 | 교재 출력과 실행 결과 비교 |
+| AI (Claude) | `train`의 `NameError`, 빈 `counts` 처리, `return`과 `break` 차이 지적 (구현 코드는 직접 작성) | `pytest tests/test_bpe.py` 17 passed, `train("a")`·`train("")` 직접 실행 |
 
 ### 코드 없이 답할 질문 3개
 

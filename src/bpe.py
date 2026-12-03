@@ -29,7 +29,23 @@ def get_pair_counts(ids: list[int]) -> dict[tuple[int, int], int]:
 
     힌트: zip(ids, ids[1:])를 쓰면 인접 쌍을 순회할 수 있습니다.
     """
-    raise NotImplementedError("get_pair_counts를 구현하세요.")
+    # 빈 dictonary 만들기
+    counts = {}
+    # ids를 순회하며 횟수 체크
+    # for pair in zip(ids, ids[1:]):
+    #     # counts에 pair가 이미 있으면 기존 값에 +1
+    #     # 아직 없으면 기본값 0을 가져온 뒤 +1
+    #     counts[pair] = counts.get(pair, 0) + 1
+
+    for pair in zip(ids, ids[1:]):
+        if pair in counts:
+            counts[pair] += 1
+        else:
+            counts[pair] = 1 
+
+    return counts
+
+    # raise NotImplementedError("get_pair_counts를 구현하세요.")
 
 
 def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
@@ -45,7 +61,18 @@ def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
     - 왼쪽부터 훑으면서 매칭되면 두 칸을 건너뜁니다. 겹쳐서 치환하면 안 됩니다.
     - 입력 리스트를 제자리에서 수정하지 말고 새 리스트를 반환하세요.
     """
-    raise NotImplementedError("merge_pair를 구현하세요.")
+    merged = []
+    i = 0
+    while i < len(ids):
+        if (i+1 < len(ids)) and (ids[i] == pair[0]) and (ids[i+1] == pair[1]):
+            merged.append(new_id)
+            i+=2
+        else:
+            merged.append(ids[i])
+            i+=1
+
+    return merged
+    # raise NotImplementedError("merge_pair를 구현하세요.")
 
 
 class BPETokenizer:
@@ -96,7 +123,36 @@ class BPETokenizer:
         self._init_special_tokens()
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
         while len(self.id_to_token) < self.vocab_size:
-            raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
+            # 인접 pair 빈도 세기 
+            counts = get_pair_counts(ids)
+
+            # 인접한 pair가 없으면 종료
+            if not counts:
+                break
+
+            # 가장 많이 나온 pair 고르기. 빈도가 같으면 ID가 작은 pair 고르기
+            # lambda 식-> counts가 같으면,- p[0](첫번째 ID)로 비교, 이것도 같으면 - p[1](두번째 ID)와 비교
+            # 만약 counts = {(4, 1): 2, (2, 3): 5, (1, 5): 5, (1, 2): 5}라면, (4,1) : 2는 counts 비교에서 떨어지고
+            # {(2, 3) : 5, (1, 5) : 5, (1, 2) : 5} 에서 p[0](첫번째 ID)를 비교 -> -2, -1, -1 이기에, 가장 값이 작은 (2, 3) : 5가 탈락
+            # 남은 {(1, 5): 5, (1, 2) : 5} 에서 p[1](두번째 ID)를 비교 -> -5, -2 이니 가장 값이 작은 (1,5): 5 가 탈락되어 최종값으로 (1,2) : 5 채택
+            most_pair = max(counts, key=lambda p: (counts[p], -p[0], -p[1]))
+
+            # 가장 높은 빈도가 2 미만이면 중단
+            if counts[most_pair] < 2:
+                break
+
+            # 새 토큰 등록
+            new_id = len(self.id_to_token)
+            new_token = self.id_to_token[most_pair[0]] + self.id_to_token[most_pair[1]]
+            
+            self.id_to_token[new_id] = new_token
+            self.token_to_id[new_token] = new_id
+            self.merges.append(most_pair)
+
+            # ids에서 그 pair를 새 ID로 병합
+            ids = merge_pair(ids, most_pair, new_id)
+
+            # raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
         return self
 
     def save(self, path):
