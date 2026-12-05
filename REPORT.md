@@ -74,7 +74,12 @@ text
 
 | 증상 (오류 메시지) | 최소 입력 | 실제 tensor 상태·실패한 불변조건 | 원인 | 수정 후 검증 |
 |---|---|---|---|---|
-| | | | | |
+| Q·K 내적에서 행렬 크기 불일치 | `q = k = torch.zeros(1, 2, 3)` | `k.T`의 shape은 `(3, 2, 1)`이었다. 각 배치에서 query와 key의 벡터 길이 `D=3`끼리 내적해 점수표 `(1, 2, 2)`를 만들어야 했다. | `.T`가 배치 축을 포함해 모든 축의 순서를 뒤집었다. | `k.transpose(-2, -1)`로 `(1, 3, 2)`를 만들었다. 손계산 비교와 출력 shape 테스트가 통과했다. |
+| `Boolean value of Tensor with more than one value is ambiguous` | `q = k = v = torch.zeros(1, 2, 1)`, `mask = torch.triu(torch.ones(2, 2, dtype=torch.bool), diagonal=1)` | `mask`는 `[[False, True], [False, False]]`였다. 마스크가 전달되면 `True`인 칸만 가리고, `None`이면 원래 점수를 사용해야 했다. | `if mask:`가 원소가 여러 개인 텐서를 하나의 참·거짓으로 평가했다. | `if mask is not None:`으로 전달 여부를 확인했다. 마스크를 생략하면 미래 위치에 양의 가중치가 남고, causal mask를 넘기면 미래 위치의 가중치가 0이 됐다. |
+| Multi-head 입력에서 `masked_fill`의 크기 불일치 | `q = k = v = torch.zeros(1, 2, 3, 1)`, 호출자가 넘긴 causal mask의 shape은 `(3, 3)` | 점수표는 `(1, 2, 3, 3)`이었다. 내부에서 만든 마스크는 `(2, 2)`라서 각 head의 `(3, 3)` 점수표에 적용할 수 없었다. | `shape[1]`은 head 수 `H=2`였다. | `shape[-2]`로 토큰 수 `T=3`을 읽도록 수정했다. 최소 입력에서 context는 `(1, 2, 3, 1)`, 가중치는 `(1, 2, 3, 3)`이었다. 각 head를 따로 계산한 결과와 비교하는 테스트도 통과했다. |
+| `p=1`인데 context가 0이 아니거나 반환 가중치의 행 합이 0이 됨 | `q = k = torch.zeros(1, 2, 1)`, `v = torch.ones_like(q)`, 학습 모드의 `Dropout(p=1.0)` | Softmax 직후 행 합은 `[1, 1]`, dropout 적용 후 행 합은 `[0, 0]`이었다. 이 입력에서는 context가 `[0, 0]`이고 반환 가중치의 행 합은 `[1, 1]`이어야 했다. | Dropout 반환값을 쓰지 않으면 context가 `[1, 1]`로 남았다. 적용 결과로 `attn_weights`를 덮어쓰면 반환 가중치의 행 합까지 0이 됐다. | Dropout 결과만 `weights_for_context`에 저장해 `values`와 곱했다. context가 `[0, 0]`이고 반환 가중치의 행 합이 `[1, 1]`임을 확인했다. |
+
+Day 4 검증에서 `python tools/selfcheck.py --day 4`의 테스트 10개가 통과했다. 별도로 `q = k = v = torch.zeros(1, 2, 1)`과 모든 칸이 `False`인 `(2, 2)` 마스크를 넘기면, 첫 query의 가중치는 기대값 `[0.5, 0.5]` 대신 `[1.0, 0.0]`이었다. 현재 구현이 전달받은 마스크의 값 대신 내부에서 생성한 causal mask를 적용하기 때문이다.
 
 ---
 
