@@ -98,6 +98,18 @@ class TestCausalMask:
         _, w = scaled_dot_product_attention(q, k, v, mask=None)
         assert w[0, 0, 3] > 0
 
+    def test_uses_supplied_mask(self):
+        """호출자가 넘긴 마스크의 True 위치를 그대로 가린다."""
+        from attention_practice import scaled_dot_product_attention
+        q = k = torch.zeros(1, 2, 1)
+        v = torch.tensor([[[2.0], [6.0]]])
+        mask = torch.tensor([[True, False], [False, True]])
+
+        out, weights = scaled_dot_product_attention(q, k, v, mask=mask)
+
+        torch.testing.assert_close(weights, torch.tensor([[[0.0, 1.0], [1.0, 0.0]]]))
+        torch.testing.assert_close(out, v.flip(-2))
+
 
 class TestReuseForMultiHead:
     def test_four_dim_input_matches_per_head(self):

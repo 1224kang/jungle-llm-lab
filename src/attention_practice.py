@@ -12,7 +12,7 @@ import torch
 
 def scaled_dot_product_attention(queries, keys, values, mask=None, dropout=None):
     """
-    TODO (약 6줄): scaled dot-product attention을 계산합니다.
+    Scaled dot-product attention을 계산합니다.
 
     입력:
         queries, keys, values  (..., T, D)
@@ -40,14 +40,25 @@ def scaled_dot_product_attention(queries, keys, values, mask=None, dropout=None)
     - softmax 축이 마지막 축이 아님             -> 행 합이 1이 아님
     - mask의 True/False를 반대로 사용           -> 미래 weight 테스트 실패
     """
-    
+    # 어텐션 점수 구하기
     attn_scores = queries @ keys.transpose(-2, -1)
+
+    # 마스크의 True 위치를 -inf로 채워 softmax 후 가중치가 0이 되게 함
     if mask is not None:
-        attn_scores = attn_scores.masked_fill(mask, float('-inf'))
-    attn_weights = torch.softmax(attn_scores / keys.shape[-1]**0.5 , dim=-1)
-    used_wights = attn_weights
+        attn_scores.masked_fill_(mask, -torch.inf)
+
+    # 어텐션 점수 정규화
+    attn_weights = torch.softmax(
+        attn_scores / keys.shape[-1] ** 0.5, dim=-1
+    )
+
+    # dropout 적용
     if dropout is not None:
-        used_wights = dropout(attn_weights)
-    context_vec = used_wights @ values
-    return context_vec , attn_weights
-    raise NotImplementedError("scaled_dot_product_attention을 구현하세요.")
+        weights = dropout(attn_weights)
+    else:
+        weights = attn_weights
+
+    # 문맥 벡터 구하기
+    context_vec = weights @ values
+
+    return context_vec, attn_weights
