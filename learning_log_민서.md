@@ -139,3 +139,45 @@
 ### 검증
 
 - Day 4 테스트 10개 통과. 전달받은 마스크를 그대로 사용하는 부분은 추가로 확인할 사항으로 남겼다. [오류와 해결](https://github.com/1224kang/jungle-llm-lab/blob/7a8e15a8860fc933e3b84083da0a96bb76f7f519/REPORT.md#5-오류와-해결)
+
+## Day 5 - 2026-12-05
+
+### 학습 배치와 답변 생성
+
+- `Dataset`은 원문을 슬라이딩 윈도로 잘라 입력·정답 쌍을 만든다. 예를 들어 입력이 `[10, 11, 12]`이면 정답은 `[11, 12, 13]`이다. `DataLoader`는 이 쌍을 여러 개 꺼내 학습이나 검증에 쓸 배치로 묶는다.
+- 시퀀스는 토큰 한 줄이고, 배치는 한 번에 처리할 시퀀스의 묶음이다. 길이가 3인 샘플을 2개 묶으면 `input_batch`와 `target_batch`는 각각 `(B, T) = (2, 3)`이다. 임베딩을 거치면 입력의 shape는 `(B, T, emb_dim)`이 된다.
+- GPT Lab에서 답변을 생성할 때는 프롬프트를 직접 토큰화해 `(1, T)` 텐서로 넣는다. 마지막 위치의 logits에서 다음 토큰을 고르고, 그 토큰을 시퀀스에 붙여 반복한다. `idx[:, -context_size:]`는 매 단계에서 모델에 넘길 최근 토큰을 고른다. 학습에서는 다음 토큰을 원문에서 가져오고, 생성에서는 모델이 고른다.
+
+### Q·K·V 투영과 헤드 분할
+
+- `keys = self.W_key(x)`는 입력 `(B, T, d_in)`의 마지막 축에 모든 토큰이 공유하는 Linear 층을 적용한다. PyTorch의 가중치는 `(d_out, d_in)`으로 저장되므로 계산은 `x @ self.W_key.weight.T` 형태이고, 결과는 `(B, T, d_out)`이다. 이후 `Q @ K.transpose(-2, -1)`에서 전치하는 대상은 이미 계산된 Key 텐서다. 이때는 각 Query와 각 Key의 점수를 구한다.
+- `qkv_bias=True`이면 Q·K·V 투영마다 길이 `d_out`의 학습 가능한 bias 벡터를 각각 더한다. 각 bias는 해당 투영의 모든 토큰 위치에 공통으로 적용된다. 실습 설정은 `False`다.
+- 투영 차원 `d_out`은 토큰 하나를 투영한 뒤의 벡터 길이다. `d_out=64`, 헤드 수 `H=4`이면 헤드당 차원 `D=16`이다. `view(B, T, H, D)`로 각 토큰의 출력 성분을 헤드별로 묶고, `transpose(1, 2)`로 헤드 축을 앞으로 옮긴다.
+
+| 단계 | Shape |
+| --- | --- |
+| Q·K·V 각각을 투영 | `(B, T, d_out)` |
+| 헤드별로 묶고 축 교환 | `(B, T, H, D) → (B, H, T, D)` |
+| 헤드별 attention weights | `(B, H, T, T)` |
+| V 가중합으로 만든 문맥 벡터 | `(B, H, T, D)` |
+| 토큰별로 헤드를 이어 붙이고 출력 투영 | `(B, T, d_out)` |
+
+- 헤드마다 Q·K·V 투영 행렬에서 서로 다른 출력 행을 쓴다. 예를 들어 Query 행렬의 첫 16행은 헤드 0, 다음 16행은 헤드 1의 Query를 만든다. 각 헤드는 입력 벡터의 모든 성분을 사용하고 자기 Q·K로 점수를 계산한다. Causal mask를 켜면 모든 헤드가 같은 미래 위치를 가린다.
+- 헤드 결과는 `transpose(1, 2).contiguous().view(B, T, d_out)`로 토큰별로 이어 붙인다. `out_proj`는 토큰마다 이어 붙인 헤드 성분을 학습된 가중치로 섞는다. GPT 블록은 이 출력 폭을 `emb_dim`으로 맞춰 원래 입력에 더할 수 있게 한다. 토큰 임베딩과 위치 임베딩도 토큰 위치마다 두 벡터를 더하므로 같은 벡터 폭을 사용한다.
+
+### Causal mask, Dropout, register_buffer
+
+- Causal attention의 순서는 `Q·K 점수 → causal mask → softmax → dropout → V 가중합`이다. 미래 위치는 softmax 전에 `-inf`로 채워 가중치가 0이 된다. 실습에서 반환하는 `attn_weights`는 softmax 직후의 값이고, V 가중합에는 Dropout을 적용한 가중치를 쓴다.
+- Dropout 확률 `p=0.5`는 각 원소가 0이 될 확률이다. 원소 `4`는 절반의 확률로 `0`, 나머지 절반의 확률로 `4 / (1 - 0.5) = 8`이 되어 기댓값이 다시 `4`가 된다. 배율은 살아남은 원소 **자기 값**에 곱한다. 한 번 뽑은 마스크에서 행의 합은 달라질 수 있다.
+- `model.train()`은 Dropout을 활성화하고, `model.eval()`은 비활성화한다. `torch.no_grad()`는 gradient 기록을 끈다.
+- `register_buffer("mask", ...)`로 최대 문맥 길이의 causal mask를 등록하면 `model.to(device)`에서 마스크도 모델과 함께 이동한다. 마스크는 `model.parameters()`에는 포함되지 않고, 기본 설정에서는 `state_dict()`에 들어간다. 입력 길이가 `T`이면 `self.mask[:T, :T]`만 사용한다.
+
+### 참고 기록
+
+- 오늘의 질의응답과 실습 코드 · [데이터 준비](src/dataset.py), [학습과 생성](src/train.py), [멀티헤드 어텐션](src/attention.py), [가중합과 Dropout](src/attention_practice.py), [GPT 블록](src/model.py)
+
+### 코드 없이 답할 질문 3개
+
+1. 시퀀스 2개에 각각 토큰이 3개 있다면 입력과 정답 배치의 shape는 무엇일까? 답변 생성에서 다음 입력에 붙이는 토큰은 어디서 올까?
+2. `d_out=64`이고 헤드가 4개일 때, 왜 `view(B, T, 4, 16)`을 먼저 하고 헤드 축을 옮길까? `out_proj`는 그 뒤 어느 단계에서 무슨 일을 할까?
+3. Dropout 확률이 0.5이면 살아남은 가중치에 왜 2를 곱할까? Causal mask로 가린 위치는 softmax와 Dropout을 거치면 각각 어떤 값이 될까?
