@@ -356,15 +356,98 @@
 
 ### 오늘 직접 구현한 것
 
+- `src/attention.py` `MultiHeadAttention.forward` → `pytest tests/test_attention.py` 12 passed, `selfcheck.py --day 5` 통과
+  - `W_query`, `W_key`, `W_value`로 q, k, v를 한 번에 만듦 `(B, T, d_out)`
+  - `view(B, T, H, D)`로 마지막 칸을 head 수만큼 자른 뒤 `transpose(1, 2)`로 head 축을 앞으로 `(B, H, T, D)`
+  - `causal_mask=True`면 `self.mask.bool()[:T, :T]`, 아니면 `None`
+  - Day 4 `scaled_dot_product_attention`에 `self.dropout`과 함께 넘겨 모든 head를 한 번에 계산
+  - `transpose(1, 2)` → `contiguous().view(B, T, d_out)`로 head 결과를 이어 붙인 뒤 `out_proj`
+  - `return_attention_weights=True`면 `(context_vec, attn_weights)` 반환
+- 교재 3.5.3~3.6 실습 코드를 `pratice.py`에서 따라 작성 (`CausalAttention`, `MultiHeadAttentionWrapper`, `MultiHeadAttention`)
+
+### 오늘 공부한 개념 (교재 3.5.3~3.6)
+
+**코잘 어텐션 클래스 (3.5.3)**
+- 셀프 어텐션 + 미래 token 마스크 + dropout을 한 클래스로 묶은 것
+- `register_buffer("mask", ...)`: 학습하지 않는 값이지만 모델과 함께 저장·이동(GPU 등)되게 등록
+- 입력에 batch 축이 생겨 `(B, T, d_in)` → 점수는 `queries @ keys.transpose(1, 2)`로 마지막 두 축만 뒤집음
+
+**멀티 헤드 어텐션**
+- head 하나 = 코잘 어텐션 하나. head마다 W_q, W_k, W_v가 따로 있음
+- head마다 결과가 다른 이유: W가 서로 다른 랜덤 값으로 시작하고, 학습 중 받는 기울기도 달라 점점 다른 관계를 맡게 됨
+  - 모든 head의 W를 같은 값으로 시작하면 계속 같은 결과가 나옴
+- 왜 여러 개인가: head 하나의 가중치는 줄마다 합이 1이라 여러 단어를 동시에 강하게 보기 어려움. head가 여러 개면 각자 다른 단어(예: `it`→`cat`, `it`→`tired`)에 집중할 수 있음
+- 평균·투표로 정확해지는 것이 아니라, head마다 다른 정보를 모아 이어 붙여 정보가 많아지는 것
+- head가 많을수록 무조건 좋지는 않음: head 하나의 칸 수(`head_dim`)가 줄고 계산이 늘어남
+
+**3.6.1 싱글 헤드 쌓기 vs 3.6.2 가중치 분할**
+- 둘 다 "head마다 다른 W로 코잘 어텐션을 하고 결과를 옆으로 붙인다". 차이는 계산 방법
+- 큰 W 하나 = 작은 W 여러 개를 옆으로 붙인 것: `W_q (3, 4) = [W_q1 | W_q2]` → `x @ W_q = [q1 | q2]`
+
+| | 3.6.1 `MultiHeadAttentionWrapper` | 3.6.2 `MultiHeadAttention` |
+| --- | --- | --- |
+| W | head마다 작은 W 따로 | 큰 W 하나를 head 수로 나눠 씀 |
+| 계산 | for문으로 head 하나씩 차례로 | `(B, H, T, D)`로 모든 head 동시에 |
+| head 나누기 | 필요 없음 | `view` + `transpose` |
+| 합치기 | `torch.cat(..., dim=-1)` | `transpose` + `contiguous().view` |
+| `d_out` | head 하나의 칸 수 (출력 = `d_out × H`) | 전체 칸 수 (`head_dim = d_out // H`) |
+| `out_proj` | 없음 | 있음 |
+
+- 3.6.1도 개념상으로는 head끼리 독립이라 병렬로 볼 수 있지만, 코드는 `[head(x) for head in self.heads]`로 차례로 계산함
+
+**새로 나온 연산**
+- `view`: 데이터 순서는 그대로 두고 모양만 바꿈. 자르기(`(B,T,d_out)→(B,T,H,D)`)와 붙이기(반대) 둘 다에 씀. 숫자 개수는 같아야 함
+- `transpose(1, 2)`: 두 축의 순서를 바꿈. "token마다 head 묶음" ↔ "head마다 token 묶음"
+- `contiguous()`: transpose는 읽는 순서만 바꾸고 메모리 순서는 그대로 → `view` 전에 메모리를 실제 순서대로 다시 정렬
+- `out_proj`: `nn.Linear(d_out, d_out)`. 이어 붙인 결과는 앞 칸은 head 1, 뒤 칸은 head 2 정보뿐 → 모든 칸에 모든 head 정보가 섞이게 함
+- `nn.ModuleList`: 모듈 여러 개를 담는 리스트. 일반 리스트에 넣으면 안의 W가 학습 대상으로 등록되지 않음
+
 ### 오늘 확인한 shape와 수식
 
+- 예시 `B=1, T=3, d_in=3, d_out=4, H=2, D=2`. queries 칸에 1~12를 넣고 위치 추적
+  ```
+  W 곱             (1, 3, 4)      token0 [1, 2 | 3, 4]   token1 [5, 6 | 7, 8]   token2 [9, 10 | 11, 12]
+  view             (1, 3, 2, 2)   token0 [[1, 2], [3, 4]] ...       ← token마다 head 묶음
+  transpose(1, 2)  (1, 2, 3, 2)   head1 [[1, 2], [5, 6], [9, 10]]   ← head마다 token 묶음
+                                  head2 [[3, 4], [7, 8], [11, 12]]
+  ```
+- 전체 shape 흐름
+  ```
+  x                               (B, T, d_in)
+  W_query / W_key / W_value       (B, T, d_out)
+  view                            (B, T, H, D)
+  transpose(1, 2)                 (B, H, T, D)
+  q @ k.transpose(-2, -1)         (B, H, T, T)     앞 두 축(B, H)은 그대로, 마지막 두 축끼리 곱함
+  mask (T, T) → ÷√D → softmax     (B, H, T, T)     mask는 broadcast로 모든 head에 같게 적용
+  @ values                        (B, H, T, D)
+  transpose(1, 2)                 (B, T, H, D)
+  contiguous().view               (B, T, d_out)    = 3.6.1의 torch.cat
+  out_proj                        (B, T, d_out)
+  ```
+  - 자르기(view) → head를 앞으로(transpose) → 어텐션 → head를 뒤로(transpose) → 붙이기(view): 앞뒤가 대칭
+- 교재 `a (1, 2, 3, 4)`: `a @ a.transpose(2, 3)` → `(1, 2, 3, 3)`. `a[0, 0] @ a[0, 0].T`와 첫 head 결과가 같음 → 4차원 행렬 곱이 head마다 따로 곱한 것과 같음
+- 교재 `MultiHeadAttentionWrapper(d_in=3, d_out=2, num_heads=2)` 출력 `(2, 6, 4)`: batch 2, token 6, `d_out 2 × head 2 = 4`
+- 연습문제 3.2: head 2개 그대로 출력을 2칸으로 → `d_out=1`
 
 ### 막힌 지점과 해결 과정
 
-- 증상:
-- 내가 세운 가설: 
-- 시도 1: 
-- 시도 2: 
+**구현: Day 4 `scaled_dot_product_attention` 재사용으로 바꿀 때 반환값·중복 연산 오류**
+
+- 증상: 교재 3.6.2처럼 직접 쓰던 어텐션 계산 부분을 Day 4 함수 호출로 바꾼 직후 `tests/test_attention.py` 12개 전부 실패
+- 원인
+  1. `scaled_dot_product_attention(...)` 호출 결과를 변수로 받지 않음 (`context_vec, attn_weights = ...` 누락). 인자 오타(`quers`)가 있었고 `mask=None`으로 고정해 둠
+  2. 함수 안에서 이미 `weights @ values`까지 계산해 `context_vec`를 돌려주는데, 아래 줄에서 교재 코드대로 `(attn_weights @ values)`를 다시 계산하려 함
+- 해결: `context_vec, attn_weights = scaled_dot_product_attention(queries, keys, values, mask=mask, dropout=self.dropout)`로 받고, 바로 `context_vec.transpose(1, 2)`로 head 결합하도록 수정 → 12 passed
+- 배운 점: 함수로 바꿀 때는 그 함수가 어디까지 계산해서 무엇을 돌려주는지 먼저 확인해야 함. 교재 코드를 그대로 옮기면 함수 안에서 이미 한 계산을 한 번 더 하게 됨
+
+**개념: 교재를 읽으며 헷갈린 부분**
+
+- 증상: 코잘 어텐션을 여러 개 두면 같은 계산이라 같은 결과가 나올 것 같음
+  - 확인: 계산 방법은 같지만 head마다 W가 다름(랜덤 시작 + 학습 중 다른 기울기) → q, k가 달라 보는 단어가 달라짐
+- 증상: 3.6.1도 head를 병렬로 돌리는 것인데 3.6.2와 무엇이 다른지 모름
+  - 확인: 3.6.1은 개념상 병렬이지만 코드는 for문으로 차례로 계산. 3.6.2는 큰 W 하나로 곱한 뒤 잘라서 `(B, H, T, D)`로 진짜 동시에 계산. 결과 의미는 같고 `d_out` 뜻과 `out_proj` 유무가 다름
+- 증상: 문맥 벡터를 구할 때 `weights @ values.transpose(-2, -1)`로 values도 뒤집어야 하는지 헷갈림
+  - 확인: `(T, T) @ (T, D)`로 안쪽 T가 이미 맞아 뒤집지 않음. keys만 점곱을 위해 뒤집음. T와 D가 우연히 같으면 뒤집어도 에러 없이 틀린 값이 나오므로 주의
 
 
 ## Day 6 - 2026-12-07
@@ -426,6 +509,8 @@
 | AI (Claude) | 슬라이딩 윈도·x/y 한 칸 차이, 텐서, 임베딩, 위치 임베딩 개념 설명 (구현 코드는 직접 작성) | `pytest tests/test_dataset.py` 6 passed, `selfcheck.py --day 3` 통과 |
 | 교재 3.1~3.5 | RNN 한계, 셀프 어텐션, Q·K·V, √d_k 스케일링, causal mask, dropout | `pratice.py`에서 교재 출력(`[0.3061, 0.8210]` 등)과 비교 |
 | AI (Claude) | 문맥 벡터·어텐션 점수·softmax·√d_k·`.T`·`dim`·마스크·드롭아웃 개념 설명, 그림 3-17 수치 재현, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_attention_practice.py` 10 passed, `selfcheck.py --day 4` 통과 |
+| 교재 3.5.3~3.6 | `CausalAttention`, 멀티 헤드(Wrapper, 가중치 분할), `view`·`transpose`·`out_proj` | `pratice.py`에서 교재 출력(`(2, 6, 4)` 문맥 벡터)과 비교 |
+| AI (Claude) | 멀티 헤드 개념, 3.6.1·3.6.2 비교, `view`·`transpose`·`contiguous`·`out_proj` 설명, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_attention.py` 12 passed, `selfcheck.py --day 5` 통과 |
 
 ### 코드 없이 답할 질문 3개
 

@@ -164,3 +164,37 @@
 1. Q, K, V는 각각 어떤 역할을 하는가?
 2. softmax 전에 sqrt(D)로 나누는 이유는 무엇인가?
 3. 마스킹할 칸을 0이 아니라 -inf로 채우는 이유는 무엇인가?
+
+## Day 5 - 2026-12-05
+
+### 오늘 직접 구현한 것
+
+- MultiHeadAttention.forward: Q·K·V 만들기, head 분리, 코잘 마스크 자르기, Day 4의 scaled_dot_product_attention 호출, head 결합, out_proj
+- 개념 공부: 교재 3장 끝까지, 드롭아웃, 코잘 어텐션과 코잘 마스크·드롭아웃 마스크의 차이, 싱글 헤드와 멀티 헤드, 가중치 분할, MultiHeadAttentionWrapper
+
+### 오늘 확인한 shape와 수식
+
+- 입력/출력 shape: x (B, T, d_in) -> Q·K·V (B, T, d_out) -> head 분리 (B, H, T, D) -> 비율 (B, H, T, T) -> 결합 (B, T, d_out)
+- 수식: D = d_out // H, context = softmax(mask(Q @ K^T) / sqrt(D)) @ V
+- 예시: d_out = 6, H = 2이면 [1 2 3 4 5 6] -> [1 2 3], [4 5 6]
+- 반드시 성립해야 하는 조건: d_out은 H로 나누어떨어짐, 마스크는 [:T, :T]로 자름, transpose 뒤에는 contiguous() 후 view
+
+### 막힌 지점과 해결 과정
+
+- 증상: NameError: name 'd_out' is not defined (test_attention.py 12개 실패)
+- 원인: forward 안에는 d_out 변수가 없고, __init__에서 self.d_out에 저장함
+- 해결: view(B, T, d_out)을 view(B, T, self.d_out)으로 바꿈
+- 아직 헷갈리는 것 또는 다음 확인 항목: view와 transpose의 순서. 다음은 Day 6의 LayerNorm, FeedForward, TransformerBlock
+
+### 참고 기록
+
+| 출처(교재·동료·AI) | 무엇을 참고했는가 | 내 코드에서 검증한 방법 |
+| --- | --- | --- |
+| 교재 3.5.2~3.6 | 드롭아웃, 코잘 어텐션, 멀티 헤드 어텐션, 가중치 분할 | test_attention.py |
+| AI(Claude) | 개념 설명, 구현 단계와 shape 표, 1단계 힌트, 코드 평가와 d_out 오류 위치 지적, 완성 코드의 줄별 설명 | test_attention.py 12개 통과 (AI가 실행), 노트북 Day 5 셀과 selfcheck는 확인 전 |
+
+### 코드 없이 답할 질문 3개
+
+1. head를 나눌 때 (B, T, d_out)을 곧바로 (B, H, T, D)로 view하면 왜 안 되는가?
+2. 코잘 마스크와 드롭아웃 마스크는 무엇이 다른가?
+3. head를 합친 뒤 out_proj는 왜 필요한가?
