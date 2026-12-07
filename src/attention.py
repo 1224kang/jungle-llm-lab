@@ -63,36 +63,36 @@ class MultiHeadAttention(nn.Module):
         - 결합할 때 축을 바꾼 뒤 바로 view              -> RuntimeError (memory layout 문제)
         - self.dropout을 넘기지 않음                   -> attention dropout 테스트 실패
         """
-        b,num_tokens,d_in=x.shape
-        mask_bool=None
+        B, T, d_in = x.shape
+        H, D = self.num_heads, self.head_dim
 
-        keys=self.W_key(x)
-        queries=self.W_query(x)
-        values=self.W_value(x)
+        # 1) W_query, W_key, W_value
+        queries = self.W_query(x)
+        keys = self.W_key(x)
+        values = self.W_value(x)
 
-        keys=keys.view(b,num_tokens,self.num_heads,self.head_dim)
-        values=values.view(b,num_tokens,self.num_heads,self.head_dim)
-        queries=queries.view(b,num_tokens,self.num_heads,self.head_dim)
+        # 2) head 분리
+        queries = queries.view(B, T, H, D).transpose(1, 2)  # (B, H, T, D)
+        keys = keys.view(B, T, H, D).transpose(1, 2)        # (B, H, T, D)
+        values = values.view(B, T, H, D).transpose(1, 2)    # (B, H, T, D)
 
-        keys=keys.transpose(1,2)
-        queries=queries.transpose(1,2)
-        values=values.transpose(1,2)
+        # 3) causal_mask 처리
+        mask = self.mask[:T, :T].bool() if causal_mask else None
 
-        if causal_mask:
-            mask_bool=self.mask.bool()[:num_tokens,:num_tokens]
+        # 4) scaled_dot_product_attention 호출
+        context_vec, attn_weights = scaled_dot_product_attention(
+            queries, keys, values,
+            mask=mask,
+            dropout=self.dropout
+        )
 
-        context_vec, attention_weights=scaled_dot_product_attention(queries,keys,values,mask_bool,self.dropout)
+        # 5) head 결합
+        context_vec = context_vec.transpose(1, 2).contiguous().view(B, T, self.d_out)  # (B, T, d_out)
 
-        # (B,H,T,D) -> (B,T,H,D)
-        context_vec=context_vec.transpose(1,2)
-        # (B,T,H,D) -> (B,T,H*D)
-        context_vec=context_vec.contiguous().view(b,num_tokens,self.d_out)
-        
-        context_vec=self.out_proj(context_vec)
+        # 6) out_proj
+        context_vec = self.out_proj(context_vec)
 
         if return_attention_weights:
-            return context_vec,attention_weights
-        return context_vec
-
-
-        
+            return context_vec, attn_weights
+        else:
+            return context_vec
