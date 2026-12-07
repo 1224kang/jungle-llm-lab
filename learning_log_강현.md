@@ -198,3 +198,44 @@
 1. head를 나눌 때 (B, T, d_out)을 곧바로 (B, H, T, D)로 view하면 왜 안 되는가?
 2. 코잘 마스크와 드롭아웃 마스크는 무엇이 다른가?
 3. head를 합친 뒤 out_proj는 왜 필요한가?
+
+## Day 6 - 2026-12-07
+
+### 오늘 직접 구현한 것
+
+- LayerNorm.forward: 마지막 차원의 평균과 분산(unbiased=False)으로 정규화한 뒤 scale, shift 적용
+- FeedForward.__init__: Linear(emb -> 4 x emb) -> GELU -> Linear(4 x emb -> emb)
+- TransformerBlock.forward: 정규화 -> 어텐션 -> 드롭아웃 -> 더하기, 정규화 -> FeedForward -> 드롭아웃 -> 더하기
+- GPTModel.forward (Day 7 범위를 먼저 구현): 토큰 임베딩 + 위치 임베딩 -> 드롭아웃 -> 블록 -> 마지막 정규화 -> out_head
+- 개념 공부: 교재 4장, 층 정규화와 배치 정규화, GELU와 GLU, 숏컷 연결, 그레이디언트 소실과 폭주, 사전·사후 층 정규화, logits
+
+### 오늘 확인한 shape와 수식
+
+- 입력/출력 shape: 블록 (B, T, emb) -> (B, T, emb), GPTModel (B, T) -> (B, T, vocab_size)
+- 수식: LayerNorm = scale x (x - 평균) / sqrt(분산 + eps) + shift, 숏컷 = x + 층(x)
+- 손으로 확인한 계산: [2, 4, 6] -> 평균 4, 분산 2.67, 정규화 결과 [-1.22, 0, 1.22]
+- 손으로 확인한 계산: 토큰 벡터 [1, 2, 0]과 채점표 [1, 3, 5]의 내적 = 7
+- 반드시 성립해야 하는 조건: 블록의 입력과 출력 shape가 같음, out_head 표의 모양은 (emb, vocab_size)
+
+### 막힌 지점과 해결 과정
+
+- 증상: git commit이 되지 않음 (no changes added to commit)
+- 해결: git add src/model.py 후 커밋
+- 증상: model.py에 tests에서 cfg를 가져오는 import가 있었고, GPTModel.forward에 FeedForward 코드가 잘못 들어감
+- 해결: import 삭제 (cfg는 __init__의 매개변수로 받음), forward를 되돌린 뒤 다시 구현
+- 헷갈렸던 것: 층 정규화는 문장 묶음이 아니라 토큰 하나 안에서 계산, 어텐션은 토큰끼리이고 FeedForward는 토큰 하나씩, out_head의 채점표 장수는 어휘 사전 크기
+- 다음 확인 항목: Day 7의 generate_text_simple, calc_loss_batch
+
+### 참고 기록
+
+| 출처(교재·동료·AI) | 무엇을 참고했는가 | 내 코드에서 검증한 방법 |
+| --- | --- | --- |
+| 교재 4장 | 층 정규화, GELU, FeedForward, 숏컷, 트랜스포머 블록, GPT 모델 구조(그림 4-13, 4-15) | test_model.py |
+| YouTube 3Blue1Brown 한국어 DL 7 | MLP(FeedForward)의 역할 | 코드 검증 전 |
+| AI(Claude) | 개념 설명, 구현 순서 안내(TransformerBlock은 줄 순서까지), import와 forward 오류 지적, 퀴즈, 완성 코드의 줄별 설명 | test_model.py 17개 통과, 남은 4개는 generate_text_simple (AI가 실행) |
+
+### 코드 없이 답할 질문 3개
+
+1. 층 정규화와 배치 정규화는 평균을 내는 방향이 어떻게 다른가?
+2. 숏컷 연결은 왜 그레이디언트 소실을 줄이는가?
+3. out_head의 출력 크기가 어휘 사전 크기인 이유는 무엇인가?

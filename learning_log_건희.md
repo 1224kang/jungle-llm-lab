@@ -454,15 +454,150 @@
 
 ### 오늘 직접 구현한 것
 
+- `src/model.py` → `pytest tests/test_model.py` Day 6 대상(LayerNorm, FeedForward, TransformerBlock) 13 passed, `selfcheck.py --day 6` 통과
+  - `LayerNorm.forward`: 마지막 축(`dim=-1, keepdim=True`)의 평균·분산(`unbiased=False`)으로 정규화 → `scale * norm_x + shift`
+  - `FeedForward.__init__`: `nn.Sequential(Linear(emb_dim, 4*emb_dim), GELU(), Linear(4*emb_dim, emb_dim))`
+  - `TransformerBlock.forward`: pre-LN + shortcut
+    - attention 경로: `norm1 → att → drop_shortcut → + shortcut`
+    - FFN 경로: `norm2 → ff → drop_shortcut → + shortcut`
+- 교재 4.1~4.5 실습 코드를 `pratice.py`에서 따라 작성 (`DummyGPTModel`, `LayerNorm`, `GELU`, `FeedForward`, `ExampleDeepNeuralNetwork`, `TransformerBlock`)
+
+### 오늘 공부한 개념 (교재 4.1~4.5)
+
+**GPT 모델 전체 흐름 (그림 4-2)**
+- 각 단계를 "하는 일 / 결과 shape / 다음에 쓰이는 곳"으로 정리
+
+1. 토큰화
+   - 문장을 BPE로 쪼개 token ID로 바꿈
+   - `"Every effort moves you"` → `[6109, 3626, 6100, 345]` `(1, 4)`
+   - → 임베딩 층이 이 번호로 표를 조회
+2. 임베딩 층
+   - token 임베딩(단어 뜻) + 위치 임베딩(자리)을 더함. **문맥은 아직 없음**
+   - `(1, 4)` → `(1, 4, 768)`
+   - → dropout을 거쳐 첫 번째 트랜스포머 블록의 입력 x가 됨
+3. 트랜스포머 블록 ×12
+   - 어텐션으로 앞 token 정보를 섞어 **문맥 벡터**를 만들고, FeedForward로 token별로 가공 (LayerNorm·shortcut이 안정화)
+   - `(1, 4, 768)` → `(1, 4, 768)` (shape는 그대로, 내용만 문맥화)
+   - → 다음 블록의 입력. 마지막 블록 출력은 출력 층으로
+4. 출력 층
+   - `final_norm` → `Linear(768, 50257)`로 단어 후보별 점수(logits)
+   - `(1, 4, 768)` → `(1, 4, 50257)`
+   - → 학습 때는 target과 비교해 loss, 생성 때는 마지막 위치만 사용
+5. 다음 단어 생성
+   - 마지막 위치 logits → softmax → argmax → `"forward"`
+   - → 입력 뒤에 붙여 1번부터 반복 (한 번에 한 단어씩)
+
+**파라미터**
+- 학습으로 바뀌는 숫자 전부 (W와 편향). 예: `nn.Linear(3, 2)` = 3×2 + 2 = 8개, `nn.Embedding(6, 3)` = 18개
+- 데이터 개수와는 무관함. 데이터 하나를 학습할 때마다 모든 파라미터가 조금씩 고쳐짐
+- causal mask 같은 buffer, `d_out` 같은 설정값은 파라미터가 아님
+- GPT-2 small은 약 1억 2400만 개 (`GPT_CONFIG_124M`)
+
+**층(layer)과 `n_layers`**
+- 층 = 가중치 W를 곱하는 계산 한 단계 (예: `nn.Linear` 하나)
+- `n_layers: 12`는 트랜스포머 블록 12개. 블록 하나 안에도 Linear가 여러 개 있음 (어텐션 4개 + FeedForward 2개)
+
+**q, k, v는 어디서 만들어지나**
+- 임베딩 층이 아니라 트랜스포머 블록 안의 어텐션에서 만들어짐 (`queries = self.W_query(x)`)
+- 블록마다 자기 W_q, W_k, W_v가 따로 있어 12개 블록에서 각각 새로 만듦
+
+**층 정규화 (LayerNorm, 4.2)**
+- token 벡터 하나 안의 숫자들을 평균 0, 분산 1로 맞춤
+- 왜 필요한가: 블록을 지날 때마다 W를 곱하므로 값이 계속 커지거나(1.5¹² ≈ 130배) 작아짐(0.7¹² ≈ 0.014배) → 학습 불안정
+- `eps`(1e-5): 분산이 0일 때 0으로 나누는 것을 방지
+- `scale`, `shift`: 학습 가능한 파라미터. 처음엔 1과 0이고, 필요하면 모델이 크기를 다시 조절
+- `unbiased=False`: n으로 나누는 분산. `nn.LayerNorm`과 값을 맞추기 위함
+- 배치 정규화와 달리 batch에 의존하지 않고 token 하나씩 따로 정규화
+
+**`dim`과 `keepdim`**
+- `dim`은 차원의 개수가 아니라 shape에서 몇 번째 축인지 가리키는 번호. `-1`은 마지막 축
+- 지정한 축이 사라짐(하나로 합쳐짐): `(2, 3)`에 `dim=0` → `(3,)`, `dim=1` 또는 `dim=-1` → `(2,)`
+- `keepdim=True`면 사라진 축이 크기 1로 남음 `(2, 1)` → 원래 x에서 바로 빼기 가능 (broadcast)
+- GPT 텐서 `(B, T, 768)`에서 `dim=-1`은 token 벡터 하나 안(768칸)을 가리킴
+
+**사전 층 정규화(Pre-LN) vs 사후 층 정규화(Post-LN)**
+
+| | Post-LN | Pre-LN |
+| --- | --- | --- |
+| 식 | `LayerNorm(x + f(x))` | `x + f(LayerNorm(x))` |
+| 사용처 | 원조 Transformer (2017) | GPT-2, 교재, 대부분의 최신 LLM |
+| shortcut 길 | 매 블록 LayerNorm을 거침 | 더하기만 있어 x가 그대로 전달됨 |
+| 학습 | 깊으면 불안정, warmup 필요 | 안정적 |
+| 마지막 LayerNorm | 필요 없음 | 필요함 → `final_norm` |
+
+**FeedForward와 GELU (4.3)**
+- `768 → 3072 → GELU → 768`. 넓은 공간에서 특징을 조합한 뒤 원래 크기로 되돌림
+- 어텐션은 token끼리 정보를 섞고, FeedForward는 token 각자 따로 계산함
+- 활성화 함수가 없으면 Linear 두 개 = Linear 하나 (비선형성이 없음)
+- GELU vs ReLU: ReLU는 음수를 0으로 자르고, GELU는 부드럽게 꺾여 작은 음수를 조금 통과시킴
+
+  | 입력 | ReLU | GELU |
+  | --- | --- | --- |
+  | -1 | 0 | -0.159 |
+  | 0 | 0 | 0 |
+  | 2 | 2 | 1.954 |
+
+**gradient**
+- 파라미터를 조금 바꾸면 loss가 얼마나, 어느 방향으로 변하는지 나타내는 값
+- 예: `y = w × x`, x=2, 정답 10, w=3 → loss = (6-10)² = 16, gradient = 2 × (6-10) × 2 = -16
+  - `w = 3 - 0.01 × (-16) = 3.16` → loss ≈ 13.5로 감소
+- 역전파: loss에서 출력층 → 블록 12 → … → 블록 1 순서로 거꾸로 전달되며 층마다 곱해짐
+
+**gradient 소실·폭주와 해결**
+
+| 문제 | 원인 | 결과 | 주 해결책 |
+| --- | --- | --- | --- |
+| 소실 | 1보다 작은 수가 반복해서 곱해짐 (0.5¹² ≈ 0.00024) | 아래쪽 블록 W가 거의 안 바뀜 | shortcut |
+| 폭주 | 1보다 큰 수가 반복해서 곱해짐 (1.5¹² ≈ 130) | W가 정답을 크게 지나쳐 loss가 `nan` | gradient clipping (`clip_grad_norm_`) |
+| 둘 다 | 값 크기가 불안정 | | LayerNorm, 작은 학습률·warmup, 가중치 초기화 |
+
+**shortcut (4.4)**
+- `출력 = x + f(x)`. 층을 통과한 결과에 통과하기 전 값을 그대로 더함
+- x 쪽 길은 곱해지는 값이 1이라 gradient가 줄지 않고 아래 블록까지 전달됨
+- 더하려면 x와 f(x)의 shape가 같아야 함 → 블록 입출력이 모두 `(B, T, emb_dim)`
+
 ### 오늘 확인한 shape와 수식
 
+- GPT 전체 shape 흐름 (GPT-2 small 설정)
+  ```
+  token ID                    (B, T)            (2, 4)
+  token 임베딩 + 위치 임베딩    (B, T, 768)       위치 임베딩 (T, 768)은 broadcast로 더함
+  트랜스포머 블록 ×12          (B, T, 768)       입출력 shape 같음
+  final_norm                  (B, T, 768)
+  out_head                    (B, T, 50257)     logits
+  ```
+- `DummyGPTModel` 출력: batch `[[6109, 3626, 6100, 345], [6109, 1110, 6622, 257]]` → logits `(2, 4, 50257)`
+- LayerNorm 손계산: `x = [2, 4, 6, 8]`
+  ```
+  평균 = 5, 분산 = (9 + 1 + 1 + 9) / 4 = 5, 표준편차 = √5 ≈ 2.236
+  (x - 평균) / 표준편차 = [-1.342, -0.447, 0.447, 1.342]   → 평균 0, 분산 1
+  ```
+- 교재 `batch_example (2, 5)` → `Linear(5, 6) + ReLU` → `(2, 6)` → LayerNorm 후 행마다 평균 0, 분산 1
+- FeedForward: `(2, 3, 768)` → `(2, 3, 3072)` → GELU → `(2, 3, 768)`
+- TransformerBlock: `(2, 4, 768)` → `(2, 4, 768)`
+- shortcut 유무에 따른 첫 층 평균 gradient (교재 4.4, `pratice.py` 실행 결과)
+
+  | 층 | shortcut 없음 | shortcut 있음 |
+  | --- | --- | --- |
+  | layers.0 | 0.0002 | 0.2217 |
+  | layers.4 | 0.0050 | 1.3259 |
+
+  - shortcut이 없으면 마지막 층에서 첫 층으로 갈수록 작아짐 (소실). 있으면 첫 층까지 0.2 수준 유지
 
 ### 막힌 지점과 해결 과정
 
-- 증상:
-- 내가 세운 가설: 
-- 시도 1: 
-- 시도 2: 
+**개념: 교재를 읽으며 헷갈린 부분**
+
+- 증상: 임베딩 층이 문맥 벡터를 만드는 것으로 생각함
+  - 확인: 임베딩은 "단어 뜻 + 자리"만 담고 문맥은 없음. 같은 `bank`는 어떤 문장에서든 임베딩이 같음. 문맥 벡터는 블록 안 어텐션에서 생김
+- 증상: q, k, v를 임베딩 층에서 만드는지, 블록에서 만드는지 헷갈림
+  - 확인: 블록 안 어텐션의 `W_query(x)` 등에서 만듦. 블록마다 W가 따로 있음
+- 증상: "층을 12개 지난다"에서 층이 무엇인지 모름
+  - 확인: `n_layers=12`는 트랜스포머 블록 12개. 층은 W를 곱하는 계산 한 단계이고, 블록 안에도 여러 개 있음
+- 증상: 파라미터가 10개면 데이터 10개를 학습할 수 있다고 생각함
+  - 확인: 파라미터는 학습으로 바뀌는 숫자(W, 편향)의 개수. 데이터 개수와는 무관하고 매 step 전부 고쳐짐
+- 증상: `dim=1`, `dim=0`이 차원의 개수를 뜻한다고 생각함
+  - 확인: shape에서 몇 번째 축인지 가리키는 번호. 지정한 축이 계산으로 사라짐
 
 
 ## Day 7 - 2026-12-08
@@ -511,6 +646,8 @@
 | AI (Claude) | 문맥 벡터·어텐션 점수·softmax·√d_k·`.T`·`dim`·마스크·드롭아웃 개념 설명, 그림 3-17 수치 재현, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_attention_practice.py` 10 passed, `selfcheck.py --day 4` 통과 |
 | 교재 3.5.3~3.6 | `CausalAttention`, 멀티 헤드(Wrapper, 가중치 분할), `view`·`transpose`·`out_proj` | `pratice.py`에서 교재 출력(`(2, 6, 4)` 문맥 벡터)과 비교 |
 | AI (Claude) | 멀티 헤드 개념, 3.6.1·3.6.2 비교, `view`·`transpose`·`contiguous`·`out_proj` 설명, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_attention.py` 12 passed, `selfcheck.py --day 5` 통과 |
+| 교재 4.1~4.5 | GPT 구조, 층 정규화, GELU·FeedForward, shortcut, 트랜스포머 블록 | `pratice.py`에서 교재 출력(logits `(2, 4, 50257)`, gradient 0.0002 vs 0.2217)과 비교 |
+| AI (Claude) | GPT 단계별 역할, 파라미터, LayerNorm·`dim`·Pre/Post-LN, gradient 소실·폭주, shortcut 설명, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_model.py` Day 6 대상 13 passed, `selfcheck.py --day 6` 통과 |
 
 ### 코드 없이 답할 질문 3개
 
