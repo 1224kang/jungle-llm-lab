@@ -10,7 +10,6 @@ GPT 모델 구성 요소.  (교재 4장)
   GPTModel: tok_emb, pos_emb, drop_emb, trf_blocks, final_norm, out_head
 finetune.py와 테스트가 이 이름으로 접근하니 바꾸지 마세요.
 """
-from tests.test_model import cfg
 import torch
 import torch.nn as nn
 
@@ -119,12 +118,7 @@ class GPTModel(nn.Module):
         - 위치 인덱스는 0..T-1입니다. 입력과 같은 device에 만들어야 GPU에서 오류가 나지 않습니다.
         - logits는 softmax 전 점수입니다. loss는 train.py의 calc_loss_batch에서 계산합니다.
         """
-        super().__init__()
-        self.layers = nn.Sequential(
-            nn.Linear(cfg["emb_dim"], 4 * cfg["emb_dim"]),
-            GELU(),
-            nn.Linear(4 * cfg["emb_dim"], cfg["emb_dim"])
-        )
+        raise NotImplementedError("GPTModel.forward를 구현하세요.")
 
 
 def generate_text_simple(model, idx, max_new_tokens, context_size):
