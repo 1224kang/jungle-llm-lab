@@ -279,3 +279,42 @@
 1. 다음 토큰을 고를 때 왜 마지막 위치의 logits만 쓰는가?
 2. cross_entropy에 softmax를 적용하지 않은 logits를 넣는 이유는 무엇인가?
 3. 훈련 손실은 줄고 검증 손실이 멈추면 어떤 상태인가?
+
+## Day 8 - 2026-12-09
+
+### 오늘 직접 구현한 것
+
+- prepare_for_classification: 모든 parameter 동결(requires_grad=False) -> out_head를 Linear(emb_dim, num_classes)로 교체(emb_dim은 기존 out_head.in_features) -> final_norm과 마지막 trf_blocks[-1]만 requires_grad_(True)
+- last_token_logits: padding이 아닌 칸 개수로 마지막 유효 위치를 구하고, torch.arange와 짝지어 샘플마다 그 위치의 logits만 선택
+- 개념 공부: 교재 6.1~6.3, 6.5~6.8, 그림 6-9~6-11, 클래스와 레이블, 분류 손실과 정확도, 훈련·검증·테스트 손실, 에포크 횟수, 모델 저장과 불러오기
+
+### 오늘 확인한 shape와 수식
+
+- 입력/출력 shape: model 출력 (B, T, 2) -> last (B,) -> last_token_logits (B, 2)
+- 수식: 위치 = (padding이 아닌 token 개수 - 1) 을 0 밑으로 내려가지 않게 제한
+- 예시 계산: [5, 8, 3, 0, 0] -> 개수 3 -> 위치 2, [7, 2, 9, 4, 6] -> 개수 5 -> 위치 4, 전부 pad -> 개수 0 -> 위치 0
+- 반드시 성립해야 하는 조건: 동결은 out_head 교체보다 먼저 해야 새 층이 얼지 않음, padding은 문장 오른쪽에만 붙음
+
+### 막힌 지점과 해결 과정
+
+- 증상: prepare_for_classification 테스트에서 AttributeError ('GPTModel' object has no attribute 'blocks')
+- 원인: 블록 목록의 실제 이름은 trf_blocks인데 blocks라고 씀
+- 해결: model.trf_blocks[-1]로 수정
+- 증상: last_token_logits에서 test_all_pad_sample_uses_first_position 실패
+- 원인: 전부 padding인 샘플은 개수 0이라 위치가 -1이 되어 맨 뒤 칸을 읽음
+- 시도: last_indices = 1로 시작해 더하는 방식으로 바꿈 -> 개수-1이 상쇄되어 위치가 개수가 되고 IndexError (index 8 is out of bounds)
+- 해결: (개수 - 1)에 clamp(min=0)을 적용 (개수를 위치로 바꾸는 것과 0 밑으로 막는 것은 별개의 작업)
+- 다음 확인 항목: selfcheck --day 8과 노트북 Day 8 셀, REPORT.md 기록
+
+### 참고 기록
+
+| 출처(교재·동료·AI) | 무엇을 참고했는가 | 내 코드에서 검증한 방법 |
+| --- | --- | --- |
+| 교재 6.5~6.8 | 출력 층 교체, 마지막 토큰 사용, 분류 손실과 정확도, classify_review | tests/test_finetune.py |
+| AI(Claude) | 개념 설명(그림 6-10, 6-11), 동결과 out_head 교체의 단계별 힌트, 속성 이름 오류 지적, clamp 위치 힌트, 완성 코드의 줄별 설명 | tests/test_finetune.py 11개 통과 (AI가 실행), selfcheck와 노트북 Day 8 셀은 확인 전 |
+
+### 코드 없이 답할 질문 3개
+
+1. 분류 미세 튜닝에서 일부 층만 학습 가능하게 두는 이유는 무엇인가?
+2. 교재의 [:, -1, :] 대신 마지막 유효 위치를 직접 구해야 하는 이유는 무엇인가?
+3. 정확도가 아닌 교차 엔트로피 손실로 학습하는 이유는 무엇인가?
