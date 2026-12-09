@@ -604,15 +604,153 @@
 
 ### 오늘 직접 구현한 것
 
+- `src/model.py`, `src/train.py` → `selfcheck.py --day 7 --trace` 28 passed
+  - `GPTModel.forward`: token 임베딩 + 위치 임베딩(`torch.arange(T, device=in_idx.device)`) → `drop_emb` → `trf_blocks` → `final_norm` → `out_head` → logits
+  - `generate_text_simple`: `max_new_tokens`번 반복
+    - `idx[:, -context_size:]`로 자르기 → `no_grad`로 forward → 마지막 위치 logits → softmax → argmax → `torch.cat`으로 이어 붙이기
+  - `calc_loss_batch`: logits `(B, T, V)`를 `flatten(0, 1)` → `(B*T, V)`, target `(B, T)`를 `flatten()` → `(B*T,)` 한 뒤 `cross_entropy`
+- 노트북 Day 7 Smoke 검증 1~4 실행 (SMOKE_CONFIG: vocab 300, context 32, emb 64, 2 layers, 파라미터 140,160개)
+
+  | 검증 | 결과 | 기준 |
+  | --- | --- | --- |
+  | 1. 학습 전 loss | 5.846 | ln(300) = 5.704 근처 |
+  | 2. tiny-batch overfit (200 step) | 5.718 → 0.0030 | 초기의 30% 이하 → 계산 graph 연결됨 |
+  | 3. Smoke 학습 1 epoch (67 steps) | train 5.750 → 4.556, val 5.802 → 4.434 | pipeline이 끝까지 실행됨 |
+  | 4. greedy 생성 | 길이 4 → 44 | context window를 넘지 않고 40 token 추가 |
+
+  - 생성 문장은 `���`처럼 깨짐. vocab 300 BPE를 1 epoch만 학습해 한글 byte를 반쪽만 이어 붙인 결과이고, 구현 문제가 아님
+- 교재 4.6~4.7, 5.1~5.2, 5.4 실습 코드를 `pratice.py`에서 따라 작성 (`GPTModel`, `generate_text_simple`, `calc_loss_batch`, `calc_loss_loader`, `train_model_simple`, 모델 저장·로드)
+
+### 오늘 공부한 개념 (교재 4.6~4.7, 5.1~5.2, 5.4)
+
+**가중치 묶기 (weight tying, 4.6)**
+- 입력 token 임베딩(`tok_emb`, 50257×768)과 출력 층(`out_head`, 768→50257)이 같은 모양이라 같은 W를 함께 쓰는 방법
+- 파라미터 수
+
+  | | 개수 |
+  | --- | --- |
+  | 따로 둠 (교재 구현) | 163,009,536 |
+  | 묶음 (원래 GPT-2) | 124,412,160 |
+  | 차이 | 50257 × 768 = 38,597,376 (`out_head` 하나 분량) |
+
+- 교재는 성능이 더 좋아서 따로 둠
+
+**greedy 생성 (4.7)**
+- 한 번에 token 하나씩: 입력 전체를 넣고 → 마지막 위치 logits만 사용 → 가장 큰 점수의 token(argmax)을 입력 뒤에 붙임 → 반복
+- `context_size`보다 길어지면 앞부분을 잘라 마지막 `context_size`개만 넣음 (위치 임베딩이 그 길이까지만 있음)
+- softmax는 순서를 바꾸지 않아서 argmax 결과는 logits와 probas가 같음. 확률로 보기 위해 넣은 단계
+
+**`context_length` 1024 → 256 (5.1)**
+- attention 점수 행렬이 T×T라서 1024² → 256²으로 1/16이 됨 → 메모리·계산량이 줄어 일반 노트북에서도 훈련 가능
+- 파라미터 수는 위치 임베딩(`context_length × 768`)만 줄어들어 거의 변하지 않음
+
+**logits와 확률 (그림 5-3)**
+- logits `(B, T, 50257)`: 위치마다 어휘사전 50257개 단어 각각에 매긴 점수
+- softmax → 위치마다 합이 1인 확률 분포
+- 생성할 때는 가장 높은 칸(argmax)을 고르고, 훈련할 때는 **정답 token 칸의 확률**을 봄
+
+**텍스트 생성 손실 = cross entropy (그림 5-7)**
+- 입력과 target은 한 칸 차이: `"every effort moves"` → target `"effort moves you"`
+- 단계
+  1. logits
+  2. softmax → 확률
+  3. 위치마다 정답 token 칸의 확률만 꺼냄 (예: `[0.00007, 0.00003, 0.00001]`)
+  4. log를 취함 (확률이 1이면 0, 작을수록 큰 음수)
+  5. 평균
+  6. 음수를 곱함 → 10.7940
+- "정답 다음 token에 확률을 얼마나 낮게 줬나"를 하나의 숫자로 만든 것. 정답 확률이 1에 가까울수록 손실이 0에 가까워짐
+- cross entropy 식은 `−Σ p_true · log q`이고, 정답이 one-hot이면 `−log(정답 확률)`만 남음. 단순히 부호를 바꾸는 작업 이름이 아님
+- 학습 전 모델은 50257개에 확률을 거의 균등하게 줌 → `−log(1/50257) = ln(50257) ≈ 10.82` 근처
+- perplexity = `exp(loss)`: "평균적으로 몇 개 후보 중에서 고민하는가"
+
+**train_loader / val_loader (5.1.3)**
+
+| | train_loader | val_loader |
+| --- | --- | --- |
+| 데이터 | 앞 90% | 뒤 10% |
+| 용도 | 가중치 업데이트 | 처음 보는 데이터로 성능 확인 |
+| `shuffle` / `drop_last` | True / True | False / False |
+
+- train loss만 내려가고 val loss가 그대로이거나 오르면 과대적합 (훈련 데이터를 외움)
+
+**배치, 스텝, 에포크**
+- 배치: 가중치 업데이트 1번에 넣는 샘플 묶음. `batch_size=2`, `max_length=256` → `(2, 256)`
+- 스텝: 배치 하나로 손실 계산 → 역전파 → 가중치 업데이트를 1번 하는 것
+- 에포크: 훈련 데이터의 배치를 전부 한 바퀴 도는 것
+- 배치 수는 직접 계산해서 쓰는 값이 아니라 데이터 크기 ÷ 배치 크기로 정해지는 결과. 총 업데이트 횟수(에포크 × 배치 수)와 `eval_freq`를 정할 때 참고함
+
+**훈련 루프 (그림 5-11, 5.2)**
+1. 에포크 반복
+2. 배치 순회
+3. `optimizer.zero_grad()`: PyTorch는 `.grad`를 누적하므로 이전 배치의 gradient를 지움
+4. `loss = calc_loss_batch(...)`
+5. `loss.backward()`: 모든 파라미터 각각의 gradient를 계산해 `.grad`에 저장
+6. `optimizer.step()`: gradient 반대 방향으로 가중치를 조금 이동 (`w = w − lr × grad`)
+7. `evaluate_model`로 train/val loss 출력 (추적용)
+8. 샘플 텍스트 생성 (추적용)
+
+- 3~6이 PyTorch 훈련의 기본 4줄. 7~8은 학습 결과에 영향이 없음
+- `model.eval()`: 평가·생성할 때 dropout을 끔. 끝나면 `model.train()`으로 되돌림
+
+**모델 저장·로드 (5.4)**
+- `torch.save(model.state_dict(), "model.pth")`: 층 이름 → 파라미터 텐서 딕셔너리를 저장
+- 불러올 때는 같은 구조의 `GPTModel`을 먼저 만들고 `load_state_dict`
+- 이어서 훈련하려면 optimizer 상태(AdamW의 이동 평균 등)도 함께 저장해야 함
+
 ### 오늘 확인한 shape와 수식
 
+- GPTModel forward (GPT-2 small, context 256)
+  ```
+  in_idx                (B, T)           (2, 4)
+  tok_emb               (B, T, 768)
+  pos_emb               (T, 768)         arange(T)로 조회, broadcast로 더함
+  trf_blocks ×12        (B, T, 768)
+  final_norm            (B, T, 768)
+  out_head (logits)     (B, T, 50257)
+  ```
+- SMOKE_CONFIG shape trace (`--trace`): `(2, 8)` → `(2, 8, 64)` → 블록 2개 → `(2, 8, 300)`, 파라미터 140,160개
+- `generate_text_simple` 한 번 반복의 shape
+  ```
+  idx_cond   (B, T)          마지막 context_size개
+  logits     (B, T, V)
+  logits[:, -1, :]  (B, V)   마지막 위치만
+  idx_next   (B, 1)          argmax(keepdim=True)
+  idx        (B, T+1)        cat(dim=1)
+  ```
+- `calc_loss_batch` flatten: logits `(2, 3, 50257)` → `(6, 50257)`, target `(2, 3)` → `(6,)`
+- 교재 그림 5-7 재현 (`pratice.py`): 정답 확률의 log 평균 −10.7940 → 손실 10.7940, perplexity ≈ 48,725
+- the-verdict 데이터 (`pratice.py`): train 배치 9개, val 배치 1개, 각 `(2, 256)`. 학습 전 train loss 10.988, val loss 10.981 (ln 50257 ≈ 10.82 근처)
+- 10 epoch 훈련 결과 (`pratice.py`, 총 90 step)
+
+  | 에포크 | train loss | val loss | 생성 예 |
+  | --- | --- | --- | --- |
+  | 2 | 5.961 | 6.616 | `, and, and, and, ...` |
+  | 5 | 3.732 | 6.160 | 단어는 맞지만 문장이 안 됨 |
+  | 10 | 0.391 | 6.452 | 원문 문장을 거의 그대로 외워서 출력 |
+
+  - train loss는 계속 내려가지만 val loss는 6.1 근처에서 멈췄다가 다시 오름 → 작은 데이터에서 과대적합
 
 ### 막힌 지점과 해결 과정
 
-- 증상:
-- 내가 세운 가설: 
-- 시도 1: 
-- 시도 2: 
+**실행 오류: 교재 코드를 따라 치다 발생**
+
+- 증상: `IndexError: too many indices for tensor of dimension 2` (`generate_text_simple`)
+  - 원인: `logits[:, -1, :]` 자리 등에서 텐서 차원과 인덱스 개수가 맞지 않음
+  - 해결: 각 줄의 shape를 위 표처럼 적어 보고 `(B, T, V)` → `(B, V)` → `(B, 1)` 흐름에 맞게 수정
+- 증상: `NameError: name 'optimizer' is not defined`
+  - 원인: `optimizer = torch.optim.AdamW(...)` 괄호 안에 `train_model_simple`의 인자를 넣어, 아직 만들어지지 않은 `optimizer`를 참조함
+  - 해결: 교재처럼 `AdamW(model.parameters(), lr=0.0004, weight_decay=0.1)`, `num_epochs = 10`, `train_model_simple(...)` 세 줄로 나눔
+
+**개념: 교재를 읽으며 헷갈린 부분**
+
+- 증상: 로짓 → 확률 → 가장 높은 단어를 찾는 것인데, 그림 5-7의 3~6단계가 왜 필요한지 모름
+  - 확인: 생성은 가장 높은 칸을 고르고, 훈련은 정답 칸의 확률이 얼마인지를 봄. 3~6단계는 그 정답 확률들을 손실 숫자 하나로 바꾸는 과정
+- 증상: 음수를 양수로 바꾸는 6단계 자체를 cross entropy라고 부르는 것으로 생각함
+  - 확인: cross entropy는 정답 분포와 모델 분포의 차이를 재는 식 `−Σ p log q` 전체. 정답이 one-hot이라 `−log(정답 확률)`로 줄어든 것
+- 증상: 교재 예시의 inputs와 targets에서 단어가 바뀐 이유를 모름
+  - 확인: target은 input을 한 칸 민 것. 각 위치의 정답은 "다음 token"임
+- 증상: 배치 수를 왜 구하는지 모름 (DataLoader가 알아서 하나씩 꺼내는데)
+  - 확인: 코드에서 직접 쓰는 값이 아니라 한 에포크의 반복 횟수를 설명하는 값. 총 step 수를 가늠할 때 씀
 
 
 ## Day 8 - 2026-12-09
@@ -648,6 +786,8 @@
 | AI (Claude) | 멀티 헤드 개념, 3.6.1·3.6.2 비교, `view`·`transpose`·`contiguous`·`out_proj` 설명, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_attention.py` 12 passed, `selfcheck.py --day 5` 통과 |
 | 교재 4.1~4.5 | GPT 구조, 층 정규화, GELU·FeedForward, shortcut, 트랜스포머 블록 | `pratice.py`에서 교재 출력(logits `(2, 4, 50257)`, gradient 0.0002 vs 0.2217)과 비교 |
 | AI (Claude) | GPT 단계별 역할, 파라미터, LayerNorm·`dim`·Pre/Post-LN, gradient 소실·폭주, shortcut 설명, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_model.py` Day 6 대상 13 passed, `selfcheck.py --day 6` 통과 |
+| 교재 4.6~4.7, 5.1~5.2, 5.4 | GPTModel, 가중치 묶기, greedy 생성, cross entropy, 훈련 루프, 저장·로드 | `pratice.py`에서 교재 출력(손실 10.7940, train/val 10.99/10.98, 10 epoch 생성 결과)과 비교 |
+| AI (Claude) | 가중치 묶기·logits·cross entropy·그림 5-7·배치·gradient·훈련 루프 설명, 실습 코드 오타·`NameError` 지적 (구현 코드는 직접 작성) | `selfcheck.py --day 7 --trace` 28 passed, 노트북 Smoke 검증 1~4 실행 |
 
 ### 코드 없이 답할 질문 3개
 
