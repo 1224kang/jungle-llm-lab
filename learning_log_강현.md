@@ -239,3 +239,43 @@
 1. 층 정규화와 배치 정규화는 평균을 내는 방향이 어떻게 다른가?
 2. 숏컷 연결은 왜 그레이디언트 소실을 줄이는가?
 3. out_head의 출력 크기가 어휘 사전 크기인 이유는 무엇인가?
+
+## Day 7 - 2026-12-08
+
+### 오늘 직접 구현한 것
+
+- generate_text_simple: 마지막 context_size개만 넣기, 마지막 위치의 점수에서 argmax, torch.cat으로 이어 붙이기 (greedy)
+- calc_loss_batch: logits를 (B x T, vocab_size)로 펼쳐 cross_entropy 계산
+- GPTModel.forward는 Day 6에 먼저 구현함
+- 개념 공부: 교재 4.7, 5.1, 5.2, 교차 엔트로피와 혼잡도, 훈련·검증 손실과 과적합, 훈련 루프 8단계, 역전파, 훈련·검증·추론의 차이, 띄어쓰기와 토큰
+
+### 오늘 확인한 shape와 수식
+
+- 입력/출력 shape: generate (B, T) -> (B, T + max_new_tokens), loss는 logits (B, T, V)와 target (B, T) -> 숫자 하나
+- 수식: 손실 = -평균(ln 정답 확률), 혼잡도 = e^손실, 새 가중치 = 가중치 - 학습률 x 그레이디언트
+- 예시 계산: 정답 확률 0.5, 0.1, 0.01 -> 평균 로그 확률 -2.53, 손실 2.53
+- 반드시 성립해야 하는 조건: 학습 전 손실은 ln(vocab_size) 근처, cross_entropy 전에는 softmax를 하지 않음
+
+### 막힌 지점과 해결 과정
+
+- 증상: generate_text_simple에서 IndexError
+- 원인: idx[:, -context_size:0]은 빈 결과
+- 시도: idx[:, -context_size:-1]로 바꿈 -> 마지막 토큰이 빠져 테스트 실패
+- 해결: idx[:, -context_size:] (끝까지)
+- 증상: calc_loss_batch 테스트 실패
+- 원인: 처음에는 함수 안이 비어 있었고, 다음에는 loss를 계산만 하고 return이 없었음
+- 해결: cross_entropy 결과를 return
+- 다음 확인 항목: Day 8의 prepare_for_classification, last_token_logits
+
+### 참고 기록
+
+| 출처(교재·동료·AI) | 무엇을 참고했는가 | 내 코드에서 검증한 방법 |
+| --- | --- | --- |
+| 교재 4.7, 5.1, 5.2 | 텍스트 생성, 손실 계산, 훈련 루프(그림 5-9, 5-11) | test_model.py, test_train.py |
+| AI(Claude) | 개념 설명, 슬라이스·return 오류 지적, calc_loss_batch의 2단계 힌트(flatten, cross_entropy), 완성 코드의 줄별 설명 | test_model.py와 test_train.py 28개 통과 (AI가 실행), selfcheck와 노트북 Day 7 셀은 확인 전 |
+
+### 코드 없이 답할 질문 3개
+
+1. 다음 토큰을 고를 때 왜 마지막 위치의 logits만 쓰는가?
+2. cross_entropy에 softmax를 적용하지 않은 logits를 넣는 이유는 무엇인가?
+3. 훈련 손실은 줄고 검증 손실이 멈추면 어떤 상태인가?
