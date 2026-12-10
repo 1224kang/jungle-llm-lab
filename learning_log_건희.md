@@ -757,15 +757,103 @@
 
 ### 오늘 직접 구현한 것
 
+- `src/finetune.py` → `selfcheck.py --day 8 --trace` 11 passed, 전체 테스트 85 passed
+  - `prepare_for_classification`
+    - 모든 파라미터 `requires_grad = False`로 동결
+    - `out_head`를 `Linear(out_head.in_features, num_classes)`로 교체
+    - 마지막 트랜스포머 블록(`trf_blocks[-1]`)과 `final_norm`만 다시 `requires_grad = True`
+  - `last_token_logits`
+    - `outputs = model(input_batch)` → `(B, T, num_classes)`
+    - 샘플마다 마지막 non-pad 위치: `(input_batch != pad_token_id).sum(dim=1) - 1`, 전부 pad인 샘플은 `clamp(min=0)`으로 0번 위치
+    - `outputs[arange(B), last]` → `(B, num_classes)`
+- 교재 6.1~6.7 실습 코드를 `pratice.py`에서 따라 작성 (SMS 스팸 데이터 다운로드·균형 맞추기·분할, `SpamDataset`, DataLoader, 출력 층 교체, `calc_accuracy_loader`, 분류용 `calc_loss_batch`, `train_classifier_simple`, `plot_values`)
+
+### 오늘 공부한 개념 (교재 6.1~6.7)
+
+**분류 미세 튜닝 vs 지시 미세 튜닝 (6.1)**
+
+| | 분류 미세 튜닝 | 지시 미세 튜닝 |
+| --- | --- | --- |
+| 목표 | 문장을 정해진 라벨 중 하나로 고르기 | 지시를 따라 자유 텍스트로 답하기 |
+| 데이터 | 문장 + 라벨 (`"WIN a FREE prize"` → 스팸) | 지시 + 응답 쌍 |
+| `out_head` | `768 → 클래스 수`로 교체 | `768 → 50257` 그대로 |
+| 손실 위치 | 마지막 token 1개 | 응답 token 전체 |
+| 평가 | 정확도 | 사람·LLM 판정 |
+
+- 한 줄 요약: 분류는 "정답 라벨 고르기", 지시는 "지시에 맞게 글 쓰기"
+- 분류는 "A면 B"를 외우는 표가 아니라 패턴을 학습함 → 처음 보는 문장도 분류. 출력은 미리 정한 라벨만 가능
+- 지시가 더 범용적이지만, 할 일이 하나로 정해져 있으면 분류가 유리함: 출력 형식이 고정, 작은 모델·forward 1번으로 충분, 라벨만 붙이면 되는 데이터, 정확도로 바로 평가 (스팸 필터, 악성 댓글 탐지, 리뷰 감성 분석)
+
+**데이터 준비 (6.2)**
+- SMS 스팸 데이터: ham 4825개, spam 747개로 불균형
+- 언더샘플링: ham에서 747개만 랜덤으로 골라 1:1로 맞춤 → 모델이 "전부 ham"이라고만 답해도 정확도가 높게 나오는 문제를 막음
+- 클래스 레이블: 각 샘플이 어느 정답 그룹에 속하는지 표시한 번호. `{"ham": 0, "spam": 1}`
+- 섞은 뒤 70% / 10% / 20%로 train / validation / test 분할
+
+**패딩과 DataLoader (6.3)**
+- 문장 길이가 제각각이라 batch로 묶으려면 길이를 맞춰야 함
+- 훈련 세트에서 가장 긴 길이(120)에 맞춰 짧은 문장 뒤를 `<|endoftext|>`(50256)로 채움. 검증·테스트 세트는 120보다 길면 자름
+- `batch_size = 8` → 훈련 130 batch, 검증 19 batch, 테스트 38 batch
+- `drop_last`: 훈련은 True(덜 찬 마지막 batch를 버려 학습을 안정화), 검증·테스트는 False(샘플을 하나도 빠뜨리지 않고 평가)
+
+**출력 층 교체 (6.5)**
+- 은닉 계층(hidden layer): 입력층과 출력층 사이의 층. GPT에서는 임베딩, 트랜스포머 블록 ×12, `final_norm`
+- 은닉 표현(hidden state): 은닉 계층이 내는 768차원 벡터. 각 칸에 사람이 정한 의미는 없음
+- 원래 `out_head`: 은닉 표현(768) → 어휘사전 50257개 token 각각의 점수. 50257칸은 칸 하나가 token 하나에 대응하는 점수표
+- 분류용 `out_head`: 768 → 2개 점수 `[스팸 아님, 스팸]`. 파라미터가 약 3,860만 개(768 × 50257)에서 1,538개(768 × 2 + 2)로 줄어듦
+- 일부 층만 학습하는 이유: 사전 학습으로 얻은 언어 이해 능력은 그대로 쓰고, 마지막 블록·`final_norm`·새 `out_head`만 조정해 적은 데이터와 계산으로 빠르게 학습함
+
+**마지막 token만 쓰는 이유**
+- causal attention 때문에 각 token은 자기 앞만 볼 수 있음. 문장 전체를 본 것은 마지막 token뿐
+- 출력 `(B, T, 2)`에서 마지막 위치 `(B, 2)`만 꺼내 손실과 정확도를 계산
+- 뒤에 pad가 붙어 있으면 pad 위치가 아니라 마지막 **non-pad** 위치를 읽어야 함. 그렇지 않으면 같은 문장인데 padding 길이에 따라 결과가 달라짐
+
+**정확도와 손실 (6.6)**
+- 정확도: 마지막 token logits에서 `argmax` → 예측 라벨. 정답과 같은 비율. softmax는 순서를 바꾸지 않아 생략 가능
+- 손실: 마지막 token logits `(B, 2)`와 정답 라벨 `(B,)`로 `cross_entropy`. Day 7과 같은 식인데 후보가 50257개에서 2개로 줄어든 것
+- 정확도는 미분할 수 없어서 학습에는 손실을 쓰고, 정확도는 진행 상황 확인용으로 씀
+- 사전 학습 손실은 "모든 위치에서 다음 token 맞히기", 분류 손실은 "마지막 위치에서 라벨 맞히기"
+
+**훈련 루프 (6.7)**
+- Day 7 `train_model_simple`과 구조가 같음 (`zero_grad` → 손실 → `backward` → `step`)
+- 다른 점: token 수 대신 본 샘플 수(`examples_seen`)를 추적하고, 에포크마다 정확도를 계산함. 샘플 텍스트 생성은 없음 (`out_head`가 2칸이라 다음 token을 생성할 수 없음)
+
 ### 오늘 확인한 shape와 수식
 
+- 분류 모델 shape
+  ```
+  input_batch            (B, T)        (8, 120)
+  은닉 표현 (final_norm)  (B, T, 768)
+  out_head (logits)      (B, T, 2)
+  마지막 non-pad 위치     (B, 2)        → argmax → 예측 라벨 (B,)
+  ```
+- `pratice.py`에서 `"Do you have time"` 입력: `(1, 4)` → 출력 `(1, 4, 2)` → 마지막 token `[[0.3199, -0.0187]]` → 클래스 레이블 0
+- `last_token_logits` 마지막 위치 계산 예 (`pad_token_id = 0`)
+  ```
+  input_batch = [[5, 7, 9, 0, 0],      non-pad 3개 → 위치 2
+                 [4, 0, 0, 0, 0],      non-pad 1개 → 위치 0
+                 [0, 0, 0, 0, 0]]      non-pad 0개 → -1 → clamp → 위치 0
+  outputs[[0, 1, 2], [2, 0, 0]]  → (3, num_classes)
+  ```
+- 학습 전 (`pratice.py`, 랜덤 초기화 모델, 10 batch): 훈련 정확도 53.75%, 검증 55.00%, 테스트 51.25% → 2개 중 고르는 동전 던지기 수준
+- 학습 전 손실 (5 batch): 훈련 0.815, 검증 0.789, 테스트 0.837 → ln(2) ≈ 0.693 근처
 
 ### 막힌 지점과 해결 과정
 
-- 증상:
-- 내가 세운 가설: 
-- 시도 1: 
-- 시도 2: 
+**실행 오류: 교재 코드를 따라 치다 발생**
+
+- 증상: `NameError: name 'BASE_CONFIG' is not defined`
+  - 원인: `BASE_CONFIG`는 6.4의 사전 훈련 가중치 로드에서 만드는 설정인데 그 부분을 건너뜀
+  - 해결: 모델을 만들 때 쓴 `GPT_CONFIG_124M["emb_dim"]`(768) 사용
+
+**개념: 교재를 읽으며 헷갈린 부분**
+
+- 증상: "은닉 표현을 50,257개 token 로짓으로 매핑하는 출력 층을 2개 클래스로 매핑하는 층으로 바꾼다"가 무슨 뜻인지 모름
+  - 확인: 모델 맨 끝에서 점수를 몇 개 낼지를 50257개에서 2개로 바꾸는 것. 코드로는 `model.out_head = Linear(768, 2)` 한 줄
+- 증상: LLM의 5만 차원이 그저 숫자의 나열인지 헷갈림
+  - 확인: 형태는 숫자 나열이지만 자리마다 정해진 token 하나에 대응함. 그래서 `argmax`한 칸 번호가 다음 token ID가 됨
+- 증상: 교재의 `print(model)` 출력도 따라 쳐야 하는지 헷갈림
+  - 확인: 실행 결과일 뿐이고 코드는 `print(model)` 한 줄. 내 모델은 context 256, `qkv_bias=False`라 출력이 책과 조금 다름
 
 
 ### 참고 기록
@@ -788,6 +876,8 @@
 | AI (Claude) | GPT 단계별 역할, 파라미터, LayerNorm·`dim`·Pre/Post-LN, gradient 소실·폭주, shortcut 설명, 실습 코드 오타 지적 (구현 코드는 직접 작성) | `pytest tests/test_model.py` Day 6 대상 13 passed, `selfcheck.py --day 6` 통과 |
 | 교재 4.6~4.7, 5.1~5.2, 5.4 | GPTModel, 가중치 묶기, greedy 생성, cross entropy, 훈련 루프, 저장·로드 | `pratice.py`에서 교재 출력(손실 10.7940, train/val 10.99/10.98, 10 epoch 생성 결과)과 비교 |
 | AI (Claude) | 가중치 묶기·logits·cross entropy·그림 5-7·배치·gradient·훈련 루프 설명, 실습 코드 오타·`NameError` 지적 (구현 코드는 직접 작성) | `selfcheck.py --day 7 --trace` 28 passed, 노트북 Smoke 검증 1~4 실행 |
+| 교재 6.1~6.7 | 분류·지시 미세 튜닝, 데이터 균형·분할, 패딩, 출력 층 교체, 층 동결, 마지막 token, 정확도·손실, 분류 훈련 루프 | `pratice.py`에서 교재 출력(ham/spam 747개씩, 최대 길이 120, 출력 `(1, 4, 2)`)과 비교 |
+| AI | 분류·지시 미세 튜닝 비교, 출력 층 교체·은닉 계층·클래스 레이블·50257차원 의미 설명, 실습 코드 오타·`return` 누락·비교 방향 오류 지적 (구현 코드는 직접 작성) | `selfcheck.py --day 8 --trace` 11 passed, 전체 테스트 85 passed |
 
 ### 코드 없이 답할 질문 3개
 
