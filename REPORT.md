@@ -93,13 +93,13 @@ Step은 체크포인트에 저장된 옵티마이저 갱신 횟수다. Loss는 �
 ### 사전 학습 loss 곡선
 
 a. smoke 사전 학습 loss 곡선
-![Smoke 사전 학습의 train·validation loss 곡선](report-assets/loss_smoke.png)
+![Smoke 사전 학습의 train·validation loss 곡선](docs/assets/loss_smoke.png)
 
 b. Light 사전 학습 loss 곡선
-![Light 사전 학습의 train·validation loss 곡선](report-assets/loss_light.png)
+![Light 사전 학습의 train·validation loss 곡선](docs/assets/loss_light.png)
 
 c. Basic 사전 학습 loss 곡선
-![Basic 사전 학습의 train·validation loss 곡선](report-assets/loss_basic.png)
+![Basic 사전 학습의 train·validation loss 곡선](docs/assets/loss_basic.png)
 
 ### Light 생성 예시
 
@@ -149,23 +149,23 @@ Loss는 50 step마다 각 데이터 로더의 5개 배치로 평가한 첫값과
 
 | 증상 (오류 메시지) | 최소 입력 | 실제 tensor 상태·실패한 불변조건 | 원인 | 수정 후 검증 |
 |---|---|---|---|---|
-| 연속된 토큰을 겹쳐서 병합 | `merge_pair([5, 5, 5], (5, 5), 99)` | 가운데 토큰을 두 쌍에서 중복 사용 | `for` 루프가 본문에서 바꾼 인덱스를 다음 반복에 덮어씀 | `while`로 바꾸고 병합 시 두 칸 이동. `[99, 5]` 확인. [강현 Day 2](learning_log_강현.md#day-2---2026-12-02) |
-| `ValueError: max() iterable argument is empty` | `BPETokenizer(300).train("a")` | 인접 쌍 빈도표가 `{}` | 빈도 하한을 검사하기 전에 `max()` 호출 | 빈도표가 비면 `break` 후 `self` 반환. `"a"`와 빈 문자열 모두 어휘 260개 확인. [건희 Day 2](learning_log_건희.md#day-2---2026-12-02) |
-| BPE에서 첫 병합만 기록 | `BPETokenizer(300).train("aaabdaaabac")` | 기대 병합 3개 중 `(101, 101)`만 기록 | 병합 결과로 토큰열을 갱신하지 않고 새 ID를 목표 어휘 크기로 고정 | 병합 결과를 `ids`에 다시 저장하고 현재 어휘 크기로 ID 부여. 인코딩 결과 `[262, 104, 262, 101, 103]` 확인. [민서 Day 2](learning_log_민서.md#day-2---2026-12-03) |
-| `NameError: name 'd_out' is not defined` | `MultiHeadAttention.forward(x)` | 헤드를 `(B, T, d_out)`로 결합하는 단계에서 중단 | 생성자에만 있던 지역 변수 `d_out`을 `forward`에서 참조 | `self.d_out`으로 변경. Attention 테스트 12개 통과. [강현 Day 5](learning_log_강현.md#day-5---2026-12-05) |
-| 공통 attention 함수로 교체한 뒤 테스트 실패 | Multi-head forward에서 `scaled_dot_product_attention` 호출 | 헤드 결합에 필요한 문맥 벡터와 가중치를 받지 못함 | 반환값을 받지 않았고 마스크를 넘기지 않은 채 V 가중합도 다시 계산 | `context_vec, attn_weights`를 받고 마스크·dropout을 전달. 반환된 문맥 벡터로 바로 헤드 결합. Attention 테스트 12개 통과. [건희 Day 5](learning_log_건희.md#day-5---2026-12-05) |
-| Greedy 생성 중 `IndexError` | `idx[:, -context_size:0]` | 입력 길이가 0이 되어 마지막 위치의 로짓을 읽을 수 없음 | 슬라이스 끝을 `0`으로 지정. `-1`로 바꿔도 마지막 토큰이 빠짐 | `idx[:, -context_size:]`로 끝까지 선택. 문맥 길이와 마지막 위치 선택 테스트 통과. [강현 Day 7](learning_log_강현.md#day-7---2026-12-08) |
-| 분류 함수가 로짓 대신 위치 인덱스 반환 | 오른쪽 패딩이 있는 리뷰 `[5, 6, 7, 0]` | 반환 shape가 `(B,)`, 기대 shape는 `(B, 2)` | 마지막 유효 위치를 계산한 뒤 해당 위치의 로짓을 조회하지 않음 | 배치 인덱스와 마지막 유효 위치로 로짓을 선택. 분류 테스트 11개 통과. [민서 Day 8](learning_log_민서.md#day-8---2026-12-09) |
+| 연속된 토큰을 겹쳐서 병합 | `merge_pair([5, 5, 5], (5, 5), 99)` | 가운데 토큰을 두 쌍에서 중복 사용 | `for` 루프가 본문에서 바꾼 인덱스를 다음 반복에 덮어씀 | `while`로 바꾸고 병합 시 두 칸 이동. `[99, 5]` 확인. [강현 Day 2](docs/learning-logs/강현.md#day-2---2026-12-02) |
+| `ValueError: max() iterable argument is empty` | `BPETokenizer(300).train("a")` | 인접 쌍 빈도표가 `{}` | 빈도 하한을 검사하기 전에 `max()` 호출 | 빈도표가 비면 `break` 후 `self` 반환. `"a"`와 빈 문자열 모두 어휘 260개 확인. [건희 Day 2](docs/learning-logs/건희.md#day-2---2026-12-02) |
+| BPE에서 첫 병합만 기록 | `BPETokenizer(300).train("aaabdaaabac")` | 기대 병합 3개 중 `(101, 101)`만 기록 | 병합 결과로 토큰열을 갱신하지 않고 새 ID를 목표 어휘 크기로 고정 | 병합 결과를 `ids`에 다시 저장하고 현재 어휘 크기로 ID 부여. 인코딩 결과 `[262, 104, 262, 101, 103]` 확인. [민서 Day 2](docs/learning-logs/민서.md#day-2---2026-12-03) |
+| `NameError: name 'd_out' is not defined` | `MultiHeadAttention.forward(x)` | 헤드를 `(B, T, d_out)`로 결합하는 단계에서 중단 | 생성자에만 있던 지역 변수 `d_out`을 `forward`에서 참조 | `self.d_out`으로 변경. Attention 테스트 12개 통과. [강현 Day 5](docs/learning-logs/강현.md#day-5---2026-12-05) |
+| 공통 attention 함수로 교체한 뒤 테스트 실패 | Multi-head forward에서 `scaled_dot_product_attention` 호출 | 헤드 결합에 필요한 문맥 벡터와 가중치를 받지 못함 | 반환값을 받지 않았고 마스크를 넘기지 않은 채 V 가중합도 다시 계산 | `context_vec, attn_weights`를 받고 마스크·dropout을 전달. 반환된 문맥 벡터로 바로 헤드 결합. Attention 테스트 12개 통과. [건희 Day 5](docs/learning-logs/건희.md#day-5---2026-12-05) |
+| Greedy 생성 중 `IndexError` | `idx[:, -context_size:0]` | 입력 길이가 0이 되어 마지막 위치의 로짓을 읽을 수 없음 | 슬라이스 끝을 `0`으로 지정. `-1`로 바꿔도 마지막 토큰이 빠짐 | `idx[:, -context_size:]`로 끝까지 선택. 문맥 길이와 마지막 위치 선택 테스트 통과. [강현 Day 7](docs/learning-logs/강현.md#day-7---2026-12-08) |
+| 분류 함수가 로짓 대신 위치 인덱스 반환 | 오른쪽 패딩이 있는 리뷰 `[5, 6, 7, 0]` | 반환 shape가 `(B,)`, 기대 shape는 `(B, 2)` | 마지막 유효 위치를 계산한 뒤 해당 위치의 로짓을 조회하지 않음 | 배치 인덱스와 마지막 유효 위치로 로짓을 선택. 분류 테스트 11개 통과. [민서 Day 8](docs/learning-logs/민서.md#day-8---2026-12-09) |
 
 ---
 
 ## 6. 참고와 AI 사용
 
-| 출처 (교재 / HINTS.md 단계 / 동료 / AI) | 질문·참고 내용 | 먼저 시도한 것 | 직접 검증한 방법 |
+| 출처 (교재 / docs/HINTS.md 단계 / 동료 / AI) | 질문·참고 내용 | 먼저 시도한 것 | 직접 검증한 방법 |
 |---|---|---|---|
-| 교재 2.1~2.8, 과제 테스트 | BPE 병합 규칙, 슬라이딩 윈도, 토큰·위치 임베딩 | 짧은 토큰열의 병합 순서와 입력·타깃 한 칸 차이를 손으로 계산 | 병합 순서와 ID를 `tests/test_bpe.py`의 기대값과 비교하고 Dataset 테스트로 확인. [민서 Day 2](learning_log_민서.md#day-2---2026-12-03) · [건희 Day 3](learning_log_건희.md#day-3---2026-12-03) |
-| Claude, 교재 3장 | K 전치 축, causal mask, 헤드 분리·결합의 shape와 구현 힌트 | 교재의 계산을 옮기고 작은 입력으로 Q·K·V와 가중치의 shape를 추적 | attention 테스트와 미래 토큰 변경 실험으로 확인. [강현 Day 4](learning_log_강현.md#day-4---2026-12-04) · [건희 Day 5](learning_log_건희.md#day-5---2026-12-05) |
-| Claude, 교재 4.7·5.1~5.2 | 생성 슬라이스, loss 반환, 로짓과 타깃 펼치기 | 최근 토큰을 슬라이스해 생성하고 `cross_entropy`로 배치 손실 계산 시도 | 모델·학습 테스트와 Smoke의 초기 loss, 작은 배치 반복 학습으로 확인. [강현 Day 7](learning_log_강현.md#day-7---2026-12-08) · [건희 Day 7](learning_log_건희.md#day-7---2026-12-08) |
+| 교재 2.1~2.8, 과제 테스트 | BPE 병합 규칙, 슬라이딩 윈도, 토큰·위치 임베딩 | 짧은 토큰열의 병합 순서와 입력·타깃 한 칸 차이를 손으로 계산 | 병합 순서와 ID를 `tests/test_bpe.py`의 기대값과 비교하고 Dataset 테스트로 확인. [민서 Day 2](docs/learning-logs/민서.md#day-2---2026-12-03) · [건희 Day 3](docs/learning-logs/건희.md#day-3---2026-12-03) |
+| Claude, 교재 3장 | K 전치 축, causal mask, 헤드 분리·결합의 shape와 구현 힌트 | 교재의 계산을 옮기고 작은 입력으로 Q·K·V와 가중치의 shape를 추적 | attention 테스트와 미래 토큰 변경 실험으로 확인. [강현 Day 4](docs/learning-logs/강현.md#day-4---2026-12-04) · [건희 Day 5](docs/learning-logs/건희.md#day-5---2026-12-05) |
+| Claude, 교재 4.7·5.1~5.2 | 생성 슬라이스, loss 반환, 로짓과 타깃 펼치기 | 최근 토큰을 슬라이스해 생성하고 `cross_entropy`로 배치 손실 계산 시도 | 모델·학습 테스트와 Smoke의 초기 loss, 작은 배치 반복 학습으로 확인. [강현 Day 7](docs/learning-logs/강현.md#day-7---2026-12-08) · [건희 Day 7](docs/learning-logs/건희.md#day-7---2026-12-08) |
 | Codex, 노트북·학습 로그 | 보고서 초안 작성, 실행 결과 정리, 저장된 체크포인트 재검증 | 팀원이 단계별 구현과 테스트를 진행하고 학습 로그에 시행착오 기록 | 전체 테스트와 노트북의 Day 5·7 검증을 재실행하고, 체크포인트로 생성·감성 분류를 실행해 출력 확인. |
 
 ---

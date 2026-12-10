@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  html, body { margin: 0; padding: 0; background: #FAF9F7; }
+  svg { display: block; font-family: "Pretendard", "Apple SD Gothic Neo", sans-serif; }
+  .mono { font-family: Menlo, "SF Mono", monospace; letter-spacing: -0.4px; }
+  .ink { fill: #1F1E1D; }
+  .muted { fill: #6B6862; }
+  .faint { fill: #9A968F; }
+  .card { fill: #FFFFFF; stroke: #E4E1DB; stroke-width: 1; }
+  .wire { fill: none; stroke: #A8A39B; stroke-width: 1.5; stroke-linejoin: round; }
+  .clay { fill: #B5532F; }
+  .teal { fill: #2A7466; }
+</style>
+</head>
+<body>
+<svg width="960" height="632" viewBox="0 0 960 632" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L9 5 L1 8.5" fill="none" stroke="#A8A39B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- 제목 -->
+  <text x="40" y="54" class="ink" font-size="27" font-weight="700" letter-spacing="-0.5">Mini GPT의 입력과 출력</text>
+  <text x="40" y="80" class="muted" font-size="14">하나의 백본 위에 헤드와 로짓을 읽는 위치만 바꿔 세 가지 작업을 한다</text>
+  <g font-size="12.5" text-anchor="end" class="muted">
+    <text x="920" y="52"><tspan class="mono ink" font-weight="700">B</tspan> 배치 <tspan class="faint">·</tspan> <tspan class="mono ink" font-weight="700">T</tspan> 시퀀스 길이 <tspan class="faint">·</tspan> <tspan class="mono ink" font-weight="700">C</tspan> 임베딩 차원 <tspan class="faint">·</tspan> <tspan class="mono ink" font-weight="700">V</tspan> 어휘 크기</text>
+  </g>
+
+  <!-- 1행: 파이프라인 -->
+  <g>
+    <rect x="40" y="112" width="176" height="100" rx="12" class="card"/>
+    <text x="128" y="148" text-anchor="middle" class="ink" font-size="17" font-weight="700">입력 텍스트</text>
+    <text x="128" y="170" text-anchor="middle" class="muted" font-size="13">리뷰 또는 프롬프트</text>
+    <rect x="98" y="180" width="60" height="21" rx="10.5" fill="#F1EFEB"/>
+    <text x="128" y="195" text-anchor="middle" class="mono muted" font-size="11.5">str</text>
+
+    <rect x="232" y="112" width="188" height="100" rx="12" class="card"/>
+    <text x="326" y="148" text-anchor="middle" class="ink" font-size="17" font-weight="700">Byte-level BPE</text>
+    <text x="326" y="170" text-anchor="middle" class="muted" font-size="13">UTF-8 바이트 → 토큰 ID</text>
+    <rect x="288" y="180" width="76" height="21" rx="10.5" fill="#F1EFEB"/>
+    <text x="326" y="195" text-anchor="middle" class="mono ink" font-size="11.5">(B, T)</text>
+
+    <rect x="436" y="112" width="188" height="100" rx="12" class="card"/>
+    <text x="530" y="148" text-anchor="middle" class="ink" font-size="17" font-weight="700">임베딩</text>
+    <text x="530" y="170" text-anchor="middle" class="muted" font-size="13">토큰 벡터 + 위치 벡터</text>
+    <rect x="486" y="180" width="88" height="21" rx="10.5" fill="#F1EFEB"/>
+    <text x="530" y="195" text-anchor="middle" class="mono ink" font-size="11.5">(B, T, C)</text>
+
+    <rect x="640" y="112" width="280" height="100" rx="12" fill="#1F1E1D"/>
+    <text x="780" y="148" text-anchor="middle" fill="#FAF9F7" font-size="17" font-weight="700">GPT 백본</text>
+    <text x="780" y="170" text-anchor="middle" fill="#C9C5BE" font-size="13">Transformer 블록 × N · Causal MHA</text>
+    <rect x="736" y="180" width="88" height="21" rx="10.5" fill="#34322F"/>
+    <text x="780" y="195" text-anchor="middle" class="mono" fill="#FAF9F7" font-size="11.5">(B, T, C)</text>
+
+    <path d="M218 162 H230" class="wire" marker-end="url(#ah)"/>
+    <path d="M422 162 H434" class="wire" marker-end="url(#ah)"/>
+    <path d="M626 162 H638" class="wire" marker-end="url(#ah)"/>
+  </g>
+
+  <!-- 백본 → 두 헤드 -->
+  <path d="M780 212 V250" class="wire" marker-end="url(#ah)"/>
+  <path d="M780 231 H342 Q330 231 330 243 V250" class="wire" marker-end="url(#ah)"/>
+  <circle cx="780" cy="231" r="3" fill="#A8A39B"/>
+
+  <!-- 2행: 헤드 -->
+  <rect x="40" y="252" width="580" height="70" rx="12" fill="#F8EDE7" stroke="#EBCDBF"/>
+  <text x="62" y="281" class="clay" font-size="16" font-weight="700">언어 모델 헤드</text>
+  <text x="62" y="304" fill="#7A5546" font-size="13">위치마다 어휘 전체에 대한 로짓을 낸다</text>
+  <rect x="502" y="264" width="96" height="23" rx="11.5" fill="#FFFFFF" stroke="#EBCDBF"/>
+  <text x="550" y="280" text-anchor="middle" class="mono clay" font-size="12" font-weight="600">(B, T, V)</text>
+
+  <rect x="640" y="252" width="280" height="70" rx="12" fill="#E8F2EF" stroke="#C3DDD5"/>
+  <text x="662" y="281" class="teal" font-size="16" font-weight="700">감성 분류 헤드</text>
+  <text x="662" y="304" fill="#4C6B64" font-size="13">LM 헤드 대신 긍정·부정 로짓을 낸다</text>
+  <rect x="808" y="264" width="90" height="23" rx="11.5" fill="#FFFFFF" stroke="#C3DDD5"/>
+  <text x="853" y="280" text-anchor="middle" class="mono teal" font-size="12" font-weight="600">(B, T, 2)</text>
+
+  <!-- 헤드 → 작업 -->
+  <path d="M330 322 V341" class="wire"/>
+  <path d="M192 341 H468" class="wire"/>
+  <path d="M192 341 Q180 341 180 353 V362" class="wire" marker-end="url(#ah)"/>
+  <path d="M468 341 Q480 341 480 353 V362" class="wire" marker-end="url(#ah)"/>
+  <circle cx="330" cy="341" r="3" fill="#A8A39B"/>
+  <path d="M780 322 V362" class="wire" marker-end="url(#ah)"/>
+
+  <!-- 3행: 작업 카드 -->
+  <!-- 사전 학습 -->
+  <rect x="40" y="364" width="280" height="212" rx="12" class="card"/>
+  <text x="62" y="401" class="ink" font-size="20" font-weight="700">사전 학습</text>
+  <text x="62" y="425" class="clay" font-size="13.5" font-weight="600">모든 위치에서 읽는다</text>
+  <g font-size="13" font-weight="600" text-anchor="middle">
+    <rect x="62"  y="442" width="74" height="36" rx="8" fill="#B5532F"/><text x="99"  y="465" fill="#fff">토큰 1</text>
+    <rect x="143" y="442" width="74" height="36" rx="8" fill="#B5532F"/><text x="180" y="465" fill="#fff">토큰 2</text>
+    <rect x="224" y="442" width="74" height="36" rx="8" fill="#B5532F"/><text x="261" y="465" fill="#fff">토큰 3</text>
+  </g>
+  <text x="62" y="507" class="mono ink" font-size="12.5">(B, T, V) → (B×T, V)</text>
+  <text x="62" y="536" class="muted" font-size="13.5">한 칸 뒤 토큰을 정답으로</text>
+  <text x="62" y="557" class="muted" font-size="13.5">교차 엔트로피 손실을 계산</text>
+
+  <!-- 텍스트 생성 -->
+  <rect x="340" y="364" width="280" height="212" rx="12" class="card"/>
+  <text x="362" y="401" class="ink" font-size="20" font-weight="700">텍스트 생성</text>
+  <text x="362" y="425" class="clay" font-size="13.5" font-weight="600">마지막 위치에서 읽는다</text>
+  <g font-size="13" font-weight="600" text-anchor="middle">
+    <rect x="362" y="442" width="74" height="36" rx="8" fill="#F1EFEB" stroke="#E4E1DB"/><text x="399" y="465" class="faint">토큰 1</text>
+    <rect x="443" y="442" width="74" height="36" rx="8" fill="#F1EFEB" stroke="#E4E1DB"/><text x="480" y="465" class="faint">토큰 2</text>
+    <rect x="524" y="442" width="74" height="36" rx="8" fill="#B5532F"/><text x="561" y="465" fill="#fff">토큰 3</text>
+  </g>
+  <text x="362" y="507" class="mono ink" font-size="12.5">(B, T, V) → (B, V) → (B, 1)</text>
+  <text x="362" y="536" class="muted" font-size="13.5">가장 높은 로짓의 토큰을</text>
+  <text x="362" y="557" class="muted" font-size="13.5">입력 뒤에 붙이고 반복</text>
+
+  <!-- 감성 분류 -->
+  <rect x="640" y="364" width="280" height="212" rx="12" class="card"/>
+  <text x="662" y="401" class="ink" font-size="20" font-weight="700">감성 분류</text>
+  <text x="662" y="425" class="teal" font-size="13.5" font-weight="600">마지막 유효 토큰에서 읽는다</text>
+  <g font-size="13" font-weight="600" text-anchor="middle">
+    <rect x="662" y="442" width="74" height="36" rx="8" fill="#F1EFEB" stroke="#E4E1DB"/><text x="699" y="465" class="faint">토큰 1</text>
+    <rect x="743" y="442" width="74" height="36" rx="8" fill="#2A7466"/><text x="780" y="465" fill="#fff">토큰 2</text>
+    <rect x="824.5" y="442.5" width="73" height="35" rx="8" fill="none" stroke="#C4BFB7" stroke-dasharray="4 3"/><text x="861" y="465" class="faint mono" font-size="12">PAD</text>
+  </g>
+  <text x="662" y="507" class="mono ink" font-size="12.5">(B, T, 2) → (B, 2)</text>
+  <text x="662" y="536" class="muted" font-size="13.5">오른쪽 패딩을 건너뛰고</text>
+  <text x="662" y="557" class="muted" font-size="13.5">리뷰 전체의 긍정·부정을 예측</text>
+
+  <!-- 범례 -->
+  <rect x="40" y="598" width="14" height="14" rx="3.5" fill="#B5532F"/>
+  <rect x="58" y="598" width="14" height="14" rx="3.5" fill="#2A7466"/>
+  <text x="82" y="610" class="muted" font-size="13">색이 채워진 칸 = 로짓을 읽는 위치</text>
+</svg>
+</body>
+</html>
