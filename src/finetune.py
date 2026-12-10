@@ -97,7 +97,23 @@ def prepare_for_classification(model, num_classes=2):
 
     out_head를 교체하면 이 model로는 더 이상 다음 token을 생성할 수 없습니다.
     """
-    raise NotImplementedError("prepare_for_classification을 구현하세요.")
+    # 모든 층을 훈련되지 않도록 동결
+    for param in model.parameters():
+        param.requires_grad = False
+
+    model.out_head = torch.nn.Linear(
+        in_features = model.out_head.in_features,
+        out_features = num_classes
+    )
+
+    # 마지막 트랜스포머 블록과 마지막 LayerNorm만 다시 학습 가능하도록 설정
+    for param in model.trf_blocks[-1].parameters():
+        param.requires_grad = True
+    for param in model.final_norm.parameters():
+        param.requires_grad = True
+
+    return model
+    # raise NotImplementedError("prepare_for_classification을 구현하세요.")
 
 
 def last_token_logits(model, input_batch, pad_token_id=0):
@@ -119,7 +135,17 @@ def last_token_logits(model, input_batch, pad_token_id=0):
         뒤쪽이 <pad>로 채워져 있으면 padding 자리를 읽게 됩니다.
         같은 문장인데 padding 길이만 달라도 결과가 바뀝니다. 테스트가 이걸 잡습니다.
     """
-    raise NotImplementedError("last_token_logits를 구현하세요.")
+    # 모델에 입력 배치를 통과시켜 모든 토큰 위치의 출력 로짓을 얻음: (B, T, num_classes)
+    outputs = model(input_batch)
+
+    last = ((input_batch != pad_token_id).sum(dim=1) - 1).clamp(min=0)
+
+    batch_idx = torch.arange(outputs.shape[0], device=outputs.device)
+
+    logits = outputs[batch_idx, last]
+
+    return logits
+    # raise NotImplementedError("last_token_logits를 구현하세요.")
 
 
 def calc_accuracy_loader(data_loader, model, device, num_batches=None, pad_token_id=0):
