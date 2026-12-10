@@ -155,7 +155,7 @@ def main():
     elif ok:
         print("테스트 통과. 위 질문에 답할 수 있으면 다음 Day로 진행하세요.")
     else:
-        print("아직 실패하는 테스트가 있습니다. 실패 메시지의 힌트를 먼저 읽고, 더 필요하면 HINTS.md를 1단계부터 여세요.")
+        print("아직 실패하는 테스트가 있습니다. 실패 메시지의 힌트를 먼저 읽고, 더 필요하면 docs/HINTS.md를 1단계부터 여세요.")
         print("최소 입력, 실제 tensor 상태, 실패한 불변조건을 REPORT.md의 '오류와 해결'에 기록하세요.")
     sys.exit(0 if ok else 1)
 
